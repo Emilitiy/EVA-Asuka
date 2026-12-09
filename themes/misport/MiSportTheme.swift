@@ -13,7 +13,7 @@ import Foundation
 // name: MiSport
 // shortTag: 无框光域座舱
 // subtitle: 下半档位光晕变色 · 弧形滚动速度尺 · 双向无极功率条 · 点阵氮气
-// description: 纯黑无框极简座舱：上半纯黑高对比、下半地平线氛围与斜纹碳纤光晕随实车档位丝滑扫屏变色，中央宽体巨幅车速配双侧内弯滚动速度标尺与双向零点无极水平功率条，导航自动切换左侧全高大屏地图与右下角精简车况，内置点阵透视流光专属氮气特效。
+// description: 纯黑无框极简座舱：上半纯黑高对比、下半地平线氛围与斜纹碳纤光晕随实车档位丝滑扫屏变色，中央宽体巨幅车速配双侧内弯滚动速度标尺与双向零点无极水平功率条，导航自动切换左侧全高大屏地图与右下角精简车况，支持自定义静态壁纸并保留底部档位氛围光晕与换挡光翼，内置点阵透视流光专属氮气特效。
 // author: @Fancy
 // authorUrl: https://github.com/zyfzsi
 // appearance: dark
@@ -28,6 +28,7 @@ import Foundation
 // mapBackdrop: true
 // continuousDynamic: false
 // usesGear: true
+// customWallpaper: true
 
 // MARK: - Official Dynamic Theme: MiSport (Pure-Black Top + Bottom Gear-Driven Horizon Glow)
 // Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
@@ -509,9 +510,10 @@ private func fwDrawGearShiftLayer(
     pal: DashThemePalette,
     st: MiSportStyle,
     breath: Double,
-    u: Double
+    u: Double,
+    hasWallpaper: Bool
 ) {
-    // Upper half remains 100% pure OLED black (`#000000`); ONLY the bottom horizon dome & carbon weave carry gear color
+    // Upper half remains 100% pure OLED black (`#000000`) or user custom wallpaper; ONLY the bottom horizon dome & carbon weave carry gear color
     let navGlowAlpha = 1.0 - navEase * 0.62
     if navGlowAlpha <= 0.04 {
         return
@@ -532,7 +534,8 @@ private func fwDrawGearShiftLayer(
             pulse: basePulse,
             breath: breath,
             shiftBoost: 0.0,
-            u: u
+            u: u,
+            hasWallpaper: hasWallpaper
         )
         return
     }
@@ -555,68 +558,51 @@ private func fwDrawGearShiftLayer(
     let lTopX = halfW - dMax(0.0, offset + slant)
     let lBotX = halfW - dMax(0.0, offset - slant)
 
-    // 1. Departing gear's bottom horizon glow & carbon weave (unswept zone)
     let preBlend = 0.12 * eased
-    fwDrawHorizonCarbonGlow(
-        canvas: canvas,
-        clipRect: clipHorizon,
-        midX: glowMidX,
-        botLineY: glowBotY,
-        glowCol: mixColor(st.prevHorizonColor, st.nextHorizonColor, preBlend),
-        pulse: basePulse,
-        breath: breath,
-        shiftBoost: 0.0,
-        u: u
-    )
+    let departCol = mixColor(st.prevHorizonColor, st.nextHorizonColor, preBlend)
 
-    // 2. Arriving gear's bottom horizon glow & carbon weave cleanly wiping along the slanted horizon wavefront
-    if !isDownshift {
-        if rTopX > lTopX + 0.5 || rBotX > lBotX + 0.5 {
-            let centerPoly = DashPath()
-            centerPoly.moveTo(lTopX, waveTop)
-            centerPoly.lineTo(rTopX, waveTop)
-            centerPoly.lineTo(rBotX, glowBotY)
-            centerPoly.lineTo(lBotX, glowBotY)
-            centerPoly.close()
-            canvas.save()
-            canvas.clipPath(path: centerPoly, evenOdd: false)
-            canvas.fillRect(rect: clipHorizon, color: pal.bgPrimary)
-            fwDrawHorizonCarbonGlow(
-                canvas: canvas,
-                clipRect: clipHorizon,
-                midX: glowMidX,
-                botLineY: glowBotY,
-                glowCol: st.nextHorizonColor,
-                pulse: basePulse,
-                breath: breath,
-                shiftBoost: fade,
-                u: u
-            )
-            canvas.restore()
-        }
-    } else if lTopX >= halfW - 1.0 && lBotX >= halfW - 1.0 {
-        canvas.fillRect(rect: clipHorizon, color: pal.bgPrimary)
+    if !hasWallpaper {
+        // 1. Departing gear's bottom horizon glow & carbon weave (unswept zone)
         fwDrawHorizonCarbonGlow(
             canvas: canvas,
             clipRect: clipHorizon,
             midX: glowMidX,
             botLineY: glowBotY,
-            glowCol: st.nextHorizonColor,
+            glowCol: departCol,
             pulse: basePulse,
             breath: breath,
-            shiftBoost: fade,
-            u: u
+            shiftBoost: 0.0,
+            u: u,
+            hasWallpaper: false
         )
-    } else {
-        if lTopX > 0.5 || lBotX > 0.5 {
-            let leftPoly = DashPath()
-            leftPoly.moveTo(0.0, waveTop)
-            leftPoly.lineTo(lTopX, waveTop)
-            leftPoly.lineTo(lBotX, glowBotY)
-            leftPoly.lineTo(0.0, glowBotY)
-            leftPoly.close()
-            canvas.save()
-            canvas.clipPath(path: leftPoly, evenOdd: false)
+
+        // 2. Arriving gear's bottom horizon glow & carbon weave cleanly wiping along the slanted horizon wavefront
+        if !isDownshift {
+            if rTopX > lTopX + 0.5 || rBotX > lBotX + 0.5 {
+                let centerPoly = DashPath()
+                centerPoly.moveTo(lTopX, waveTop)
+                centerPoly.lineTo(rTopX, waveTop)
+                centerPoly.lineTo(rBotX, glowBotY)
+                centerPoly.lineTo(lBotX, glowBotY)
+                centerPoly.close()
+                canvas.save()
+                canvas.clipPath(path: centerPoly, evenOdd: false)
+                canvas.fillRect(rect: clipHorizon, color: pal.bgPrimary)
+                fwDrawHorizonCarbonGlow(
+                    canvas: canvas,
+                    clipRect: clipHorizon,
+                    midX: glowMidX,
+                    botLineY: glowBotY,
+                    glowCol: st.nextHorizonColor,
+                    pulse: basePulse,
+                    breath: breath,
+                    shiftBoost: fade,
+                    u: u,
+                    hasWallpaper: false
+                )
+                canvas.restore()
+            }
+        } else if lTopX >= halfW - 1.0 && lBotX >= halfW - 1.0 {
             canvas.fillRect(rect: clipHorizon, color: pal.bgPrimary)
             fwDrawHorizonCarbonGlow(
                 canvas: canvas,
@@ -627,20 +613,132 @@ private func fwDrawGearShiftLayer(
                 pulse: basePulse,
                 breath: breath,
                 shiftBoost: fade,
-                u: u
+                u: u,
+                hasWallpaper: false
             )
-            canvas.restore()
+        } else {
+            if lTopX > 0.5 || lBotX > 0.5 {
+                let leftPoly = DashPath()
+                leftPoly.moveTo(0.0, waveTop)
+                leftPoly.lineTo(lTopX, waveTop)
+                leftPoly.lineTo(lBotX, glowBotY)
+                leftPoly.lineTo(0.0, glowBotY)
+                leftPoly.close()
+                canvas.save()
+                canvas.clipPath(path: leftPoly, evenOdd: false)
+                canvas.fillRect(rect: clipHorizon, color: pal.bgPrimary)
+                fwDrawHorizonCarbonGlow(
+                    canvas: canvas,
+                    clipRect: clipHorizon,
+                    midX: glowMidX,
+                    botLineY: glowBotY,
+                    glowCol: st.nextHorizonColor,
+                    pulse: basePulse,
+                    breath: breath,
+                    shiftBoost: fade,
+                    u: u,
+                    hasWallpaper: false
+                )
+                canvas.restore()
+            }
+            if rTopX < W - 0.5 || rBotX < W - 0.5 {
+                let rightPoly = DashPath()
+                rightPoly.moveTo(rTopX, waveTop)
+                rightPoly.lineTo(W, waveTop)
+                rightPoly.lineTo(W, glowBotY)
+                rightPoly.lineTo(rBotX, glowBotY)
+                rightPoly.close()
+                canvas.save()
+                canvas.clipPath(path: rightPoly, evenOdd: false)
+                canvas.fillRect(rect: clipHorizon, color: pal.bgPrimary)
+                fwDrawHorizonCarbonGlow(
+                    canvas: canvas,
+                    clipRect: clipHorizon,
+                    midX: glowMidX,
+                    botLineY: glowBotY,
+                    glowCol: st.nextHorizonColor,
+                    pulse: basePulse,
+                    breath: breath,
+                    shiftBoost: fade,
+                    u: u,
+                    hasWallpaper: false
+                )
+                canvas.restore()
+            }
         }
-        if rTopX < W - 0.5 || rBotX < W - 0.5 {
-            let rightPoly = DashPath()
-            rightPoly.moveTo(rTopX, waveTop)
-            rightPoly.lineTo(W, waveTop)
-            rightPoly.lineTo(W, glowBotY)
-            rightPoly.lineTo(rBotX, glowBotY)
-            rightPoly.close()
-            canvas.save()
-            canvas.clipPath(path: rightPoly, evenOdd: false)
-            canvas.fillRect(rect: clipHorizon, color: pal.bgPrimary)
+    } else {
+        // Wallpaper-safe non-overlapping polygonal cross-wipe (zero opaque black fills over user wallpaper!)
+        if !isDownshift {
+            if lTopX > 0.5 || lBotX > 0.5 {
+                let leftPoly = DashPath()
+                leftPoly.moveTo(0.0, waveTop)
+                leftPoly.lineTo(lTopX, waveTop)
+                leftPoly.lineTo(lBotX, glowBotY)
+                leftPoly.lineTo(0.0, glowBotY)
+                leftPoly.close()
+                canvas.save()
+                canvas.clipPath(path: leftPoly, evenOdd: false)
+                fwDrawHorizonCarbonGlow(
+                    canvas: canvas,
+                    clipRect: clipHorizon,
+                    midX: glowMidX,
+                    botLineY: glowBotY,
+                    glowCol: departCol,
+                    pulse: basePulse,
+                    breath: breath,
+                    shiftBoost: 0.0,
+                    u: u,
+                    hasWallpaper: true
+                )
+                canvas.restore()
+            }
+            if rTopX < W - 0.5 || rBotX < W - 0.5 {
+                let rightPoly = DashPath()
+                rightPoly.moveTo(rTopX, waveTop)
+                rightPoly.lineTo(W, waveTop)
+                rightPoly.lineTo(W, glowBotY)
+                rightPoly.lineTo(rBotX, glowBotY)
+                rightPoly.close()
+                canvas.save()
+                canvas.clipPath(path: rightPoly, evenOdd: false)
+                fwDrawHorizonCarbonGlow(
+                    canvas: canvas,
+                    clipRect: clipHorizon,
+                    midX: glowMidX,
+                    botLineY: glowBotY,
+                    glowCol: departCol,
+                    pulse: basePulse,
+                    breath: breath,
+                    shiftBoost: 0.0,
+                    u: u,
+                    hasWallpaper: true
+                )
+                canvas.restore()
+            }
+            if rTopX > lTopX + 0.5 || rBotX > lBotX + 0.5 {
+                let centerPoly = DashPath()
+                centerPoly.moveTo(lTopX, waveTop)
+                centerPoly.lineTo(rTopX, waveTop)
+                centerPoly.lineTo(rBotX, glowBotY)
+                centerPoly.lineTo(lBotX, glowBotY)
+                centerPoly.close()
+                canvas.save()
+                canvas.clipPath(path: centerPoly, evenOdd: false)
+                fwDrawHorizonCarbonGlow(
+                    canvas: canvas,
+                    clipRect: clipHorizon,
+                    midX: glowMidX,
+                    botLineY: glowBotY,
+                    glowCol: st.nextHorizonColor,
+                    pulse: basePulse,
+                    breath: breath,
+                    shiftBoost: fade,
+                    u: u,
+                    hasWallpaper: true
+                )
+                canvas.restore()
+            }
+        } else if lTopX >= halfW - 1.0 && lBotX >= halfW - 1.0 {
             fwDrawHorizonCarbonGlow(
                 canvas: canvas,
                 clipRect: clipHorizon,
@@ -650,9 +748,79 @@ private func fwDrawGearShiftLayer(
                 pulse: basePulse,
                 breath: breath,
                 shiftBoost: fade,
-                u: u
+                u: u,
+                hasWallpaper: true
             )
-            canvas.restore()
+        } else {
+            if rTopX > lTopX + 0.5 || rBotX > lBotX + 0.5 {
+                let centerPoly = DashPath()
+                centerPoly.moveTo(lTopX, waveTop)
+                centerPoly.lineTo(rTopX, waveTop)
+                centerPoly.lineTo(rBotX, glowBotY)
+                centerPoly.lineTo(lBotX, glowBotY)
+                centerPoly.close()
+                canvas.save()
+                canvas.clipPath(path: centerPoly, evenOdd: false)
+                fwDrawHorizonCarbonGlow(
+                    canvas: canvas,
+                    clipRect: clipHorizon,
+                    midX: glowMidX,
+                    botLineY: glowBotY,
+                    glowCol: departCol,
+                    pulse: basePulse,
+                    breath: breath,
+                    shiftBoost: 0.0,
+                    u: u,
+                    hasWallpaper: true
+                )
+                canvas.restore()
+            }
+            if lTopX > 0.5 || lBotX > 0.5 {
+                let leftPoly = DashPath()
+                leftPoly.moveTo(0.0, waveTop)
+                leftPoly.lineTo(lTopX, waveTop)
+                leftPoly.lineTo(lBotX, glowBotY)
+                leftPoly.lineTo(0.0, glowBotY)
+                leftPoly.close()
+                canvas.save()
+                canvas.clipPath(path: leftPoly, evenOdd: false)
+                fwDrawHorizonCarbonGlow(
+                    canvas: canvas,
+                    clipRect: clipHorizon,
+                    midX: glowMidX,
+                    botLineY: glowBotY,
+                    glowCol: st.nextHorizonColor,
+                    pulse: basePulse,
+                    breath: breath,
+                    shiftBoost: fade,
+                    u: u,
+                    hasWallpaper: true
+                )
+                canvas.restore()
+            }
+            if rTopX < W - 0.5 || rBotX < W - 0.5 {
+                let rightPoly = DashPath()
+                rightPoly.moveTo(rTopX, waveTop)
+                rightPoly.lineTo(W, waveTop)
+                rightPoly.lineTo(W, glowBotY)
+                rightPoly.lineTo(rBotX, glowBotY)
+                rightPoly.close()
+                canvas.save()
+                canvas.clipPath(path: rightPoly, evenOdd: false)
+                fwDrawHorizonCarbonGlow(
+                    canvas: canvas,
+                    clipRect: clipHorizon,
+                    midX: glowMidX,
+                    botLineY: glowBotY,
+                    glowCol: st.nextHorizonColor,
+                    pulse: basePulse,
+                    breath: breath,
+                    shiftBoost: fade,
+                    u: u,
+                    hasWallpaper: true
+                )
+                canvas.restore()
+            }
         }
     }
 
@@ -742,7 +910,8 @@ private func fwDrawHorizonCarbonGlow(
     pulse: Double,
     breath: Double,
     shiftBoost: Double,
-    u: Double
+    u: Double,
+    hasWallpaper: Bool
 ) {
     if clipRect.width <= 16.0 || clipRect.height <= 16.0 {
         return
@@ -753,7 +922,9 @@ private func fwDrawHorizonCarbonGlow(
     // Elliptical horizon radial bloom anchored cleanly along the bottom hairline (never clipped by floating keepout)
     let glowR = dMax(118.0 * u, dMin(clipRect.width * 0.38, botLineY * 0.74))
     let domeSy = dMin(0.76, (clipRect.height * 0.96) / dMax(1.0, glowR))
-    let strength = dClamp((0.78 + 0.16 * shiftBoost) * pulse * breath, 0.15, 0.92)
+    let strength = hasWallpaper
+        ? dClamp((0.42 + 0.14 * shiftBoost) * pulse * breath, 0.08, 0.58)
+        : dClamp((0.78 + 0.16 * shiftBoost) * pulse * breath, 0.15, 0.92)
     canvas.save()
     canvas.translate(dx: midX, dy: botLineY + 10.0 * u)
     canvas.scale(sx: 1.78, sy: domeSy)
@@ -766,7 +937,7 @@ private func fwDrawHorizonCarbonGlow(
     )
     canvas.restore()
 
-    // Subtle 45-deg diagonal carbon-fiber weave texture revealed inside the bottom glow (with soft top fade into black)
+    // Subtle 45-deg diagonal carbon-fiber weave texture revealed inside the bottom glow
     let meshW = glowR * 2.75
     let meshH = dMin(glowR * domeSy * 0.96, clipRect.height * 0.95)
     let meshTop = botLineY - meshH
@@ -776,7 +947,7 @@ private func fwDrawHorizonCarbonGlow(
 
     let step = dMax(6.5, 8.5 * u)
     let count = iClamp(roundInt((meshW + meshH * 2.0) / step), 8, 128)
-    let meshStrength = 0.062 + 0.065 * shiftBoost
+    let meshStrength = hasWallpaper ? (0.028 + 0.038 * shiftBoost) : (0.062 + 0.065 * shiftBoost)
     for i in 0...count {
         let ox = -meshH + toDouble(i) * step
         let x1 = meshLeft + ox
@@ -796,17 +967,19 @@ private func fwDrawHorizonCarbonGlow(
         )
     }
 
-    // Soft top vignette fading the carbon-weave texture seamlessly into pure black `#000000`
-    let fadeH = meshH * 0.38
-    canvas.fillLinearGradient(
-        rect: DashRect(x: meshLeft, y: meshTop, width: meshW, height: fadeH),
-        x1: midX,
-        y1: meshTop,
-        x2: midX,
-        y2: meshTop + fadeH,
-        colors: [rgba(0.0, 0.0, 0.0, 1.0), rgba(0.0, 0.0, 0.0, 0.0)],
-        locations: [0.0, 1.0]
-    )
+    // Soft top vignette fading the carbon-weave texture seamlessly into pure black `#000000` (skip on custom wallpaper)
+    if !hasWallpaper {
+        let fadeH = meshH * 0.38
+        canvas.fillLinearGradient(
+            rect: DashRect(x: meshLeft, y: meshTop, width: meshW, height: fadeH),
+            x1: midX,
+            y1: meshTop,
+            x2: midX,
+            y2: meshTop + fadeH,
+            colors: [rgba(0.0, 0.0, 0.0, 1.0), rgba(0.0, 0.0, 0.0, 0.0)],
+            locations: [0.0, 1.0]
+        )
+    }
 
     canvas.restore()
     canvas.restore()
@@ -2450,8 +2623,8 @@ public func drawMiSportTheme(
     let stage = resolveResponsiveStage(ctx: ctx, policy: UpperLayoutPolicy.expandHeroWhenNoNav)
     let navEase = smoothstep(dClamp(ctx.fx.navMix, 0.0, 1.0))
 
-    // --- LAYER 1 (Pure OLED Pitch-Black `#000000` Canvas) ---
-    canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: W, height: H), color: pal.bgPrimary)
+    // --- LAYER 1 (Pure OLED Pitch-Black `#000000` or User Custom Static Wallpaper + Safety Scrim) ---
+    let hasWallpaper = drawThemeBackdrop(canvas: canvas, ctx: ctx, fallbackOuterColor: pal.bgPrimary)
 
     let botLineY = hasFloatingKeepout
         ? (stage.lowerLeftSlot.rect.minY + mHy(m, 2.0))
@@ -2480,7 +2653,8 @@ public func drawMiSportTheme(
         pal: pal,
         st: st,
         breath: breath,
-        u: u
+        u: u,
+        hasWallpaper: hasWallpaper
     )
 
     if hasFloatingKeepout {
