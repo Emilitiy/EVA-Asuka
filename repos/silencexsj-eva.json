@@ -2,5 +2,7 @@
   "repo": "https://gitee.com/SilenceXSJ/NinebotDash-Theme-EVA",
   "subpath": "",
   "ref": "main",
-  "mirrors": []
+  "mirrors": [
+    "https://gitee.com/SilenceXSJ/NinebotDash-Theme-EVA"
+  ]
 }
