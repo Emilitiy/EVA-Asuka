@@ -9,7 +9,7 @@
 // subtitle: 响应式赛博霓虹热加载示例主题
 // author: NinebotDash Community
 // entry: drawNeonPulseTheme
-// tags: cyber, navigation
+// tags: scifi, navigation
 // reactive: true
 // navigation: true
 // mapBackdrop: true

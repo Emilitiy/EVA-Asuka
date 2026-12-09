@@ -11,7 +11,7 @@
 ## 3 步上架你的主题（免等主 App 发版）
 
 1. **创建你自己的独立主题仓库**（可直接复制本仓库 `template/` 目录，或用主仓库 `python3 Tools/theme_pkg.py init` 一键生成）：
-   - 包含 `theme.json`、`*Theme.swift`、`LICENSE`（`GPL-3.0-only`）以及可选 `preview.jpg`（推荐 848×480 JPEG）与 `assets/*.png`。
+   - 包含 `theme.json`、`*Theme.swift`，以及可选 `preview.jpg`（推荐 848×480 JPEG）、`assets/*.png` 与可选 `LICENSE`（协议由作者自行决定，支持 `UNLICENSED` / `MIT` / `GPL-3.0-only` 等，也可不附）。
    - 强烈建议同时在 **Gitee / GitCode / AtomGit** 配置同步镜像，国内车友在 App 内下载将最优先秒开直连！
 2. **在本地预检与实时热重载预览**：
    ```bash
@@ -41,11 +41,11 @@
 
 ---
 
-## 收录红线与开源版权须知
+## 收录说明
 
-- 作品须为作者原创（或拥有完整著作权并有权以 `GPL-3.0-only` 对外开源），不得包含未经授权的第三方动漫/游戏 IP、车企注册商标 Logo、商业水印或逆向自第三方闭源软件的代码与图层。
-- `authorUrl` 仅允许填写 `https://github.com/<username>`，不得填写微信、QQ 群、二维码或商业/倒卖引流外链。
-- 严格遵守体积与安全配额（详见 `HOT_THEME_REPO_SPEC.md`：单包 ≤ 12 MB / 解压 ≤ 25 MB / 最多 64 文件 / 禁外部字体 / 单图 ≤ 2048×2048 且总贴图 RGBA ≤ 24 MB）。
+- **协议与题材自由**：主题协议由作者自行决定（支持 `UNLICENSED` 不开源许可，或 `MIT`、`GPL-3.0-only` 等任意协议，不强制附带 `LICENSE` 文件），创作题材不限（允许同人及各类第三方 IP 二创）。本仓库仅作为去中心化仓库地址索引，代码与素材归各主题仓库作者所有。
+- **主页链接规范**：`authorUrl` 仅允许填写代码托管主页（GitHub / Gitee / GitCode / AtomGit），不得填写微信、QQ 群、二维码或商业/倒卖引流外链。
+- **体积与沙盒配额**：遵守 `HOT_THEME_REPO_SPEC.md` 中的体积与安全沙盒配额（单包 ≤ 12 MB / 解压 ≤ 25 MB / 最多 64 文件 / 禁外部字体 / 单图 ≤ 2048×2048 且总贴图 RGBA ≤ 24 MB / 禁止占用内置保留 ID）。
 
 ---
 
