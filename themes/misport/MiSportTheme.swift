@@ -13,7 +13,7 @@ import Foundation
 // name: MiSport
 // shortTag: 无框光域座舱
 // subtitle: 下半档位光晕变色 · 弧形滚动速度尺 · 双向无极功率条 · 点阵氮气
-// description: 纯黑无框极简座舱：上半纯黑高对比、下半地平线氛围与斜纹碳纤光晕随实车档位丝滑扫屏变色，中央宽体巨幅车速配双侧内弯滚动速度标尺与双向零点无极水平功率条，导航自动切换左侧全高大屏地图与右下角精简车况，支持自定义静态壁纸并保留底部档位氛围光晕与换挡光翼，内置点阵透视流光专属氮气特效。
+// description: 纯黑无框极简座舱：上半纯黑高对比、下半地平线氛围与斜纹碳纤光晕随实车档位丝滑扫屏变色，中央宽体巨幅车速配双侧内弯滚动速度标尺与双向零点无极水平功率条，导航自动切换左侧全高大屏地图与右下角精简车况，支持自定义全屏通透静态壁纸，内置点阵透视流光专属氮气特效。
 // author: @Fancy
 // authorUrl: https://github.com/zyfzsi
 // appearance: dark
@@ -513,12 +513,17 @@ private func fwDrawGearShiftLayer(
     u: Double,
     hasWallpaper: Bool
 ) {
-    // Upper half remains 100% pure OLED black (`#000000`) or user custom wallpaper; ONLY the bottom horizon dome & carbon weave carry gear color
+    // Upper half remains 100% pure OLED black (`#000000`) or user custom wallpaper;
+    // when custom wallpaper is active, skip the static lower dome & carbon mesh so the photo stays 100% full-screen transparent,
+    // and anchor transient gear-shift light wings cleanly to `workY1` (true bottom edge, never slicing across `botLineY`).
     let navGlowAlpha = 1.0 - navEase * 0.62
     if navGlowAlpha <= 0.04 {
         return
     }
-    let glowBotY = dLerp(botLineY, workY1, navEase)
+    if hasWallpaper && !st.isShifting {
+        return
+    }
+    let glowBotY = hasWallpaper ? workY1 : dLerp(botLineY, workY1, navEase)
     let glowMidX = dLerp(W * 0.5, floatingAnchor == KeepoutAnchor.topLeft ? (W * 0.16) : (W * 0.84), navEase)
     let ceilY = dClamp(horizonCeilingY, 0.0, dMax(0.0, glowBotY - 36.0))
     let clipHorizon = DashRect(x: 0.0, y: ceilY, width: W, height: dMax(24.0, glowBotY - ceilY))
@@ -535,7 +540,7 @@ private func fwDrawGearShiftLayer(
             breath: breath,
             shiftBoost: 0.0,
             u: u,
-            hasWallpaper: hasWallpaper
+            hasWallpaper: false
         )
         return
     }
@@ -662,162 +667,6 @@ private func fwDrawGearShiftLayer(
                     shiftBoost: fade,
                     u: u,
                     hasWallpaper: false
-                )
-                canvas.restore()
-            }
-        }
-    } else {
-        // Wallpaper-safe non-overlapping polygonal cross-wipe (zero opaque black fills over user wallpaper!)
-        if !isDownshift {
-            if lTopX > 0.5 || lBotX > 0.5 {
-                let leftPoly = DashPath()
-                leftPoly.moveTo(0.0, waveTop)
-                leftPoly.lineTo(lTopX, waveTop)
-                leftPoly.lineTo(lBotX, glowBotY)
-                leftPoly.lineTo(0.0, glowBotY)
-                leftPoly.close()
-                canvas.save()
-                canvas.clipPath(path: leftPoly, evenOdd: false)
-                fwDrawHorizonCarbonGlow(
-                    canvas: canvas,
-                    clipRect: clipHorizon,
-                    midX: glowMidX,
-                    botLineY: glowBotY,
-                    glowCol: departCol,
-                    pulse: basePulse,
-                    breath: breath,
-                    shiftBoost: 0.0,
-                    u: u,
-                    hasWallpaper: true
-                )
-                canvas.restore()
-            }
-            if rTopX < W - 0.5 || rBotX < W - 0.5 {
-                let rightPoly = DashPath()
-                rightPoly.moveTo(rTopX, waveTop)
-                rightPoly.lineTo(W, waveTop)
-                rightPoly.lineTo(W, glowBotY)
-                rightPoly.lineTo(rBotX, glowBotY)
-                rightPoly.close()
-                canvas.save()
-                canvas.clipPath(path: rightPoly, evenOdd: false)
-                fwDrawHorizonCarbonGlow(
-                    canvas: canvas,
-                    clipRect: clipHorizon,
-                    midX: glowMidX,
-                    botLineY: glowBotY,
-                    glowCol: departCol,
-                    pulse: basePulse,
-                    breath: breath,
-                    shiftBoost: 0.0,
-                    u: u,
-                    hasWallpaper: true
-                )
-                canvas.restore()
-            }
-            if rTopX > lTopX + 0.5 || rBotX > lBotX + 0.5 {
-                let centerPoly = DashPath()
-                centerPoly.moveTo(lTopX, waveTop)
-                centerPoly.lineTo(rTopX, waveTop)
-                centerPoly.lineTo(rBotX, glowBotY)
-                centerPoly.lineTo(lBotX, glowBotY)
-                centerPoly.close()
-                canvas.save()
-                canvas.clipPath(path: centerPoly, evenOdd: false)
-                fwDrawHorizonCarbonGlow(
-                    canvas: canvas,
-                    clipRect: clipHorizon,
-                    midX: glowMidX,
-                    botLineY: glowBotY,
-                    glowCol: st.nextHorizonColor,
-                    pulse: basePulse,
-                    breath: breath,
-                    shiftBoost: fade,
-                    u: u,
-                    hasWallpaper: true
-                )
-                canvas.restore()
-            }
-        } else if lTopX >= halfW - 1.0 && lBotX >= halfW - 1.0 {
-            fwDrawHorizonCarbonGlow(
-                canvas: canvas,
-                clipRect: clipHorizon,
-                midX: glowMidX,
-                botLineY: glowBotY,
-                glowCol: st.nextHorizonColor,
-                pulse: basePulse,
-                breath: breath,
-                shiftBoost: fade,
-                u: u,
-                hasWallpaper: true
-            )
-        } else {
-            if rTopX > lTopX + 0.5 || rBotX > lBotX + 0.5 {
-                let centerPoly = DashPath()
-                centerPoly.moveTo(lTopX, waveTop)
-                centerPoly.lineTo(rTopX, waveTop)
-                centerPoly.lineTo(rBotX, glowBotY)
-                centerPoly.lineTo(lBotX, glowBotY)
-                centerPoly.close()
-                canvas.save()
-                canvas.clipPath(path: centerPoly, evenOdd: false)
-                fwDrawHorizonCarbonGlow(
-                    canvas: canvas,
-                    clipRect: clipHorizon,
-                    midX: glowMidX,
-                    botLineY: glowBotY,
-                    glowCol: departCol,
-                    pulse: basePulse,
-                    breath: breath,
-                    shiftBoost: 0.0,
-                    u: u,
-                    hasWallpaper: true
-                )
-                canvas.restore()
-            }
-            if lTopX > 0.5 || lBotX > 0.5 {
-                let leftPoly = DashPath()
-                leftPoly.moveTo(0.0, waveTop)
-                leftPoly.lineTo(lTopX, waveTop)
-                leftPoly.lineTo(lBotX, glowBotY)
-                leftPoly.lineTo(0.0, glowBotY)
-                leftPoly.close()
-                canvas.save()
-                canvas.clipPath(path: leftPoly, evenOdd: false)
-                fwDrawHorizonCarbonGlow(
-                    canvas: canvas,
-                    clipRect: clipHorizon,
-                    midX: glowMidX,
-                    botLineY: glowBotY,
-                    glowCol: st.nextHorizonColor,
-                    pulse: basePulse,
-                    breath: breath,
-                    shiftBoost: fade,
-                    u: u,
-                    hasWallpaper: true
-                )
-                canvas.restore()
-            }
-            if rTopX < W - 0.5 || rBotX < W - 0.5 {
-                let rightPoly = DashPath()
-                rightPoly.moveTo(rTopX, waveTop)
-                rightPoly.lineTo(W, waveTop)
-                rightPoly.lineTo(W, glowBotY)
-                rightPoly.lineTo(rBotX, glowBotY)
-                rightPoly.close()
-                canvas.save()
-                canvas.clipPath(path: rightPoly, evenOdd: false)
-                fwDrawHorizonCarbonGlow(
-                    canvas: canvas,
-                    clipRect: clipHorizon,
-                    midX: glowMidX,
-                    botLineY: glowBotY,
-                    glowCol: st.nextHorizonColor,
-                    pulse: basePulse,
-                    breath: breath,
-                    shiftBoost: fade,
-                    u: u,
-                    hasWallpaper: true
                 )
                 canvas.restore()
             }
@@ -1603,22 +1452,25 @@ private func fwDrawBottomHairlineBar(
     ctx: DashThemeContext,
     pal: DashThemePalette,
     st: MiSportStyle,
-    showClockLeft: Bool
+    showClockLeft: Bool,
+    hasWallpaper: Bool
 ) {
     let m = ctx.metrics
-    let midY = lineY + h * 0.52
+    let midY = lineY + h * 0.50
     let barMidX = x + w * 0.5
 
-    // Full-width subtle hairline divider
-    canvas.drawLine(
-        x1: x,
-        y1: lineY,
-        x2: x + w,
-        y2: lineY,
-        color: rgba(255.0, 255.0, 255.0, 0.20),
-        width: dMax(1.2, mLine(m, 1.2)),
-        cap: DashLineCap.butt
-    )
+    // Full-width subtle hairline divider (omitted on custom wallpaper for full-bleed transparency)
+    if !hasWallpaper {
+        canvas.drawLine(
+            x1: x,
+            y1: lineY,
+            x2: x + w,
+            y2: lineY,
+            color: rgba(255.0, 255.0, 255.0, 0.20),
+            width: dMax(1.2, mLine(m, 1.2)),
+            cap: DashLineCap.butt
+        )
+    }
 
     // Left: Clock (+ Weather Temp) + Status Dot on keepout screens, or Source Dot + Label on clean screens
     let srcInfo = sourceIndicator(s: ctx.s, darkStyle: true)
@@ -1704,7 +1556,7 @@ private func fwDrawBottomHairlineBar(
         let actualHalfW = (tpW - tpGap) * 0.5
         let visualSpan = dMin(tpW, actualHalfW + tpGap + estWheelVis)
         let tpX = dClamp(barMidX - visualSpan * 0.5, leftBound, rightBound - tpW)
-        let tpH = dMin(h * 0.78, mHy(m, 30.0))
+        let tpH = dMin(h * 0.90, mHy(m, 30.0))
         let tpRect = DashRect(x: tpX, y: midY - tpH * 0.5, width: tpW, height: tpH)
         drawTirePressureWidget(canvas: canvas, rect: tpRect, ctx: ctx, pal: pal, showFrame: false)
     } else if totalAvailW > 90.0 {
@@ -1866,7 +1718,8 @@ private func fwDrawFullScreenCockpit(
     botBarH: Double,
     ctx: DashThemeContext,
     pal: DashThemePalette,
-    st: MiSportStyle
+    st: MiSportStyle,
+    hasWallpaper: Bool
 ) {
     let navEase = smoothstep(dClamp(ctx.fx.navMix, 0.0, 1.0))
     let nonNavAlpha = dClamp(1.0 - navEase * 1.65, 0.0, 1.0)
@@ -2100,7 +1953,8 @@ private func fwDrawFullScreenCockpit(
             ctx: ctx,
             pal: pal,
             st: st,
-            showClockLeft: false
+            showClockLeft: false,
+            hasWallpaper: hasWallpaper
         )
     }
 
@@ -2195,9 +2049,12 @@ private func fwDrawKeepoutAwareCockpit(
     stage: ResponsiveStage,
     pillarGutter: Double,
     compactEdgeGutter: Double,
+    botLineY: Double,
+    botBarH: Double,
     ctx: DashThemeContext,
     pal: DashThemePalette,
-    st: MiSportStyle
+    st: MiSportStyle,
+    hasWallpaper: Bool
 ) {
     let m = ctx.metrics
     let sp = ctx.screen
@@ -2293,13 +2150,14 @@ private func fwDrawKeepoutAwareCockpit(
             )
         }
 
-        // Full-Width Middle Dual-Wing Band (respects pillar gutters & bottom keepouts)
+        // Full-Width Middle Dual-Wing Band (centered cleanly between upper hero and lowered bottom bar)
         let midSlot = stage.midLoadSlot.rect
         let bandX0 = dMax(midSlot.minX, sp.leftInset + pillarGutter)
         let bandX1 = dMin(midSlot.maxX, W - sp.rightInset - pillarGutter)
         let bandW = dMax(180.0, bandX1 - bandX0)
-        let bandMidY = midSlot.midY
-        let bandH = midSlot.height
+        let availMidBotY = dMax(midSlot.maxY, botLineY - mHy(m, 10.0))
+        let bandH = dMax(midSlot.height, availMidBotY - midSlot.minY)
+        let bandMidY = (midSlot.minY + availMidBotY) * 0.5
         let wingGap = mWx(m, 26.0)
         let leftWingW = (bandW - wingGap) * 0.5
         let rightWingW = bandW - wingGap - leftWingW
@@ -2461,8 +2319,6 @@ private func fwDrawKeepoutAwareCockpit(
         let botX0 = dMax(lowLeft.minX, sp.leftInset + pillarGutter)
         let botX1 = dMin(lowRight.maxX, W - sp.rightInset - pillarGutter)
         let botW = dMax(180.0, botX1 - botX0)
-        let botLineY = lowLeft.minY + mHy(m, 2.0)
-        let botBarH = dMax(28.0, workY1 - botLineY)
 
         fwDrawBottomHairlineBar(
             canvas: canvas,
@@ -2473,7 +2329,8 @@ private func fwDrawKeepoutAwareCockpit(
             ctx: ctx,
             pal: pal,
             st: st,
-            showClockLeft: true
+            showClockLeft: true,
+            hasWallpaper: hasWallpaper
         )
     }
 
@@ -2626,9 +2483,11 @@ public func drawMiSportTheme(
     // --- LAYER 1 (Pure OLED Pitch-Black `#000000` or User Custom Static Wallpaper + Safety Scrim) ---
     let hasWallpaper = drawThemeBackdrop(canvas: canvas, ctx: ctx, fallbackOuterColor: pal.bgPrimary)
 
-    let botLineY = hasFloatingKeepout
-        ? (stage.lowerLeftSlot.rect.minY + mHy(m, 2.0))
-        : (workY1 - dClamp(workH * 0.135, 38.0 * u, 60.0 * u))
+    // Compact single-row bottom telemetry bar (lowered close to the bottom edge across all screen profiles)
+    let botBarH = hasFloatingKeepout
+        ? dClamp(workH * 0.088, mHy(m, 32.0), mHy(m, 42.0))
+        : dClamp(workH * 0.082, 26.0 * u, 40.0 * u)
+    let botLineY = workY1 - botBarH
 
     var horizonCeilingY = workY0
     if sp.floatingAnchor == KeepoutAnchor.topRight || sp.floatingAnchor == KeepoutAnchor.topLeft {
@@ -2663,9 +2522,12 @@ public func drawMiSportTheme(
             stage: stage,
             pillarGutter: edgeGutter,
             compactEdgeGutter: compactEdgeGutter,
+            botLineY: botLineY,
+            botBarH: botBarH,
             ctx: ctx,
             pal: pal,
-            st: st
+            st: st,
+            hasWallpaper: hasWallpaper
         )
     } else {
         let stageX = workX0 + edgeGutter
@@ -2675,7 +2537,6 @@ public func drawMiSportTheme(
         let topBarH = dClamp(workH * 0.108, 36.0 * u, 58.0 * u)
         let stageTop = topBarY + topBarH + 4.0 * m.heightScale
         let stageH = dMax(130.0, botLineY - stageTop)
-        let botBarH = dMax(28.0, workY1 - botLineY)
 
         fwDrawFullScreenCockpit(
             canvas: canvas,
@@ -2691,7 +2552,8 @@ public func drawMiSportTheme(
             botBarH: botBarH,
             ctx: ctx,
             pal: pal,
-            st: st
+            st: st,
+            hasWallpaper: hasWallpaper
         )
     }
 
