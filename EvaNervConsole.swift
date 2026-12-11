@@ -1,0 +1,2122 @@
+// Copyright (c) 2026 Duang
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
+
+// @ninebot-theme
+// id: eva_nerv_console
+// name: EVA 终端
+// shortTag: NERV 座舱
+// subtitle: 蜂窝底纹 · 档位立绘 · G值曲线
+// description: 以 NERV 座舱界面为语言的无框仪表：全屏蜂窝底纹、45° 危险斜纹、琥珀单线描边与切角面板；电量走分段色块，档位收进六边形徽章并按档位切换立绘，中段是机体G值曲线、同步率与蓝绿负载条，驻车时整条危险带横贯全屏。
+// author: Duang
+// appearance: dark
+// brands: all
+// screens: all
+// tags: scifi, mechanical
+// entry: drawEvaConsoleTheme
+// nitroEntry: drawEvaNitroEffect
+// nitroOpaqueTakeover: true
+// reactive: true
+// navigation: true
+// mapBackdrop: true
+// continuousDynamic: true
+// usesGear: true
+
+// MARK: - Community Theme: EVA Console 终端 (pure vector, Spec v3.5 reactive source)
+// Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
+//
+// Language: NERV cockpit plates. A full-panel honeycomb field sits under amber single-pixel rules,
+// every container is a chamfered polygon instead of a card, all meters are discrete segments, and
+// hazard stripes are reserved for state changes (parked / redline).
+//
+// Adaptation: the hero band is split into three hero-relative zones (battery / speed / output).
+// Zones collapse in this order as usable width shrinks — left battery block fades out first when the
+// map docks, the ghost watermark drops on compact panels, labels shorten to a single CN token, and
+// the deck's fourth cell swaps 極速 for 電量 whenever the battery block is hidden.
+
+// MARK: - palette
+
+private func evaAmber() -> DashColor { return rgba(232.0, 137.0, 42.0) }
+private func evaHazard() -> DashColor { return rgba(242.0, 185.0, 48.0) }
+private func evaGreen() -> DashColor { return rgba(139.0, 224.0, 60.0) }
+private func evaRed() -> DashColor { return rgba(214.0, 50.0, 60.0) }
+private func evaPurple() -> DashColor { return rgba(142.0, 99.0, 200.0) }
+
+private func makeEvaPalette() -> DashThemePalette {
+    return DashThemePalette(
+        isDark: true,
+        bgPrimary: rgba(11.0, 5.0, 12.0),
+        surfaceFill: rgba(26.0, 13.0, 24.0),
+        surfaceStroke: rgba(232.0, 137.0, 42.0, 0.55),
+        trackFill: rgba(232.0, 137.0, 42.0, 0.18),
+        textPrimary: rgba(244.0, 237.0, 228.0),
+        textSecondary: rgba(201.0, 174.0, 134.0),
+        textMuted: rgba(138.0, 116.0, 96.0),
+        accentPrimary: rgba(232.0, 137.0, 42.0),
+        accentSecondary: rgba(139.0, 224.0, 60.0),
+        accentWarn: rgba(242.0, 185.0, 48.0),
+        accentDanger: rgba(214.0, 50.0, 60.0),
+        accentRegen: rgba(142.0, 99.0, 200.0)
+    )
+}
+
+// MARK: - primitives
+
+/// Regular hexagon (pointy-top) used for the honeycomb field and the gear emblem.
+private func evaHexPath(_ cx: Double, _ cy: Double, _ r: Double) -> DashPath {
+    let p = DashPath()
+    var i = 0
+    while i < 6 {
+        let a = (60.0 * toDouble(i) - 30.0) * DASH_PI / 180.0
+        let px = cx + r * dCos(a)
+        let py = cy + r * dSin(a)
+        if i == 0 {
+            p.moveTo(px, py)
+        } else {
+            p.lineTo(px, py)
+        }
+        i += 1
+    }
+    p.close()
+    return p
+}
+
+/// Rect with the two outer corners sliced off, matching the reference plate silhouette.
+private func evaPlatePath(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ cut: Double) -> DashPath {
+    let p = DashPath()
+    p.moveTo(x + cut, y)
+    p.lineTo(x + w - cut, y)
+    p.lineTo(x + w, y + cut)
+    p.lineTo(x + w, y + h - cut * 0.6)
+    p.lineTo(x + w - cut * 0.6, y + h)
+    p.lineTo(x + cut, y + h)
+    p.lineTo(x, y + h - cut)
+    p.lineTo(x, y + cut)
+    p.close()
+    return p
+}
+
+/// Discrete block meter. `frac` drives how many blocks are lit; no continuous bars anywhere.
+private func evaSegments(
+    canvas: DashCanvas,
+    m: DashScaleMetrics,
+    x: Double,
+    y: Double,
+    w: Double,
+    h: Double,
+    count: Int,
+    frac: Double,
+    onCol: DashColor,
+    offCol: DashColor,
+    alpha: Double
+) {
+    let gap = mPx(m, 2.0)
+    let cw = (w - gap * toDouble(count - 1)) / toDouble(count)
+    let lit = roundInt(dClamp(frac, 0.0, 1.0) * toDouble(count))
+    var i = 0
+    while i < count {
+        let sx = x + (cw + gap) * toDouble(i)
+        let col = i < lit ? onCol : offCol
+        canvas.fillRect(rect: DashRect(x: sx, y: y, width: cw, height: h), color: withAlpha(col, alpha))
+        i += 1
+    }
+}
+
+/// 45° hazard band. Stripes are drawn as butt-capped diagonals so a full-width band costs one line each.
+private func evaHazardBand(
+    canvas: DashCanvas,
+    m: DashScaleMetrics,
+    x: Double,
+    y: Double,
+    w: Double,
+    h: Double,
+    alpha: Double
+) {
+    canvas.fillRect(rect: DashRect(x: x, y: y, width: w, height: h), color: withAlpha(rgba(9.0, 4.0, 7.0), 0.94 * alpha))
+    let pitch = dMax(7.0, h * 0.46)
+    let stripe = dMax(2.5, h * 0.20)
+    var sx = x - h
+    while sx < x + w + h {
+        canvas.drawLine(
+            x1: sx, y1: y + h,
+            x2: sx + h, y2: y,
+            color: withAlpha(evaHazard(), 0.88 * alpha),
+            width: stripe,
+            cap: DashLineCap.butt
+        )
+        sx = sx + pitch
+    }
+}
+
+// MARK: - backdrop
+
+/// Parked detection shared by the badge and the backdrop.
+private func evaParkLocked(_ ctx: DashThemeContext) -> Bool {
+    let s = ctx.s
+    return s.vehicleMainPowerOn == false && s.speedKmh < 0.5 && (s.bleConnected || ctx.signals.hasVehicleGear)
+}
+
+// MARK: - parked takeover timeline
+
+/// Themes are stateless render functions, so the parked banner needs one small latch to remember
+/// where it is in its own timeline. Render calls are serialised on the render queue, so the class
+/// instance can be shared across frames without any locking: FluxVM keeps class instances as live
+/// references, which is what makes the timeline survive between renders.
+private final class EvaParkTimeline {
+    var presence: Double = 0.0   // 0 = fully hidden, 1 = fully deployed
+    var elapsed: Double = 0.0    // seconds since the banner started deploying
+    var latched: Bool = false    // park request held across the BLE drop that follows a stand-down
+    var trickleSince: Double = -1.0  // clock time when the 10-150 W trickle began, -1 = not in it
+}
+
+private let evaParkTimeline = EvaParkTimeline()
+
+/// FluxVM exposes no clock and no `Date`, so ambient motion (the sync gauge breathing) needs a
+/// monotonic second counter of its own. It is advanced exactly once per rendered frame from the top
+/// of the entry function; every other function reads it, so no frame double-counts.
+private final class EvaClock {
+    var seconds: Double = 0.0
+}
+
+private let evaClock = EvaClock()
+
+/// Latched last-known values for the two readouts the BLE profile clears on radio silence:
+/// `powerWatts` is dropped after 3 s and `batteryPercent` after 15 s without an update. Without a
+/// latch the power figure vanishes and the battery block blinks to `--` whenever the controller or
+/// BMS goes quiet for a poll cycle, which reads as "the theme can't read my data". Same
+/// shared-reference contract as `EvaParkTimeline`.
+private final class EvaDataHold {
+    var pct: Double = -1.0
+}
+
+private let evaDataHold = EvaDataHold()
+
+private func evaClockTick(dt: Double) {
+    evaClock.seconds = dRem(evaClock.seconds + dClamp(dt, 0.0, 0.12), 3600.0)
+}
+
+private func evaClockNow() -> Double {
+    return evaClock.seconds
+}
+
+/// True when the bike reports itself powered off while standing still.
+///
+/// Deliberately looser than `evaParkLocked`: that one refuses to fire without a live BLE link, but a
+/// deployed stand kills vehicle power and the link drops a moment later, so requiring `bleConnected`
+/// would suppress the banner at the exact moment it should appear. The speed gate is 2.5 km/h instead
+/// of 0.5 to ride out the idle drift (0.5-1.5 km/h) these controllers report at a standstill.
+private func evaParkRequest(_ s: TelemetrySnapshot) -> Bool {
+    return s.vehicleMainPowerOn == false && s.speedKmh < 2.5
+}
+
+/// Second standstill signature: H-style parking. The controller stays powered but holds the wheel
+/// still while drawing a small trickle (30-100 W) for itself; a rolling bike cannot sustain that
+/// for three seconds, and a sleeping bike reports nothing at all. Driven by the local second counter,
+/// since FluxVM offers no wall clock.
+private func evaParkTrickle(_ s: TelemetrySnapshot, now: Double) -> Bool {
+    let tl = evaParkTimeline
+    var watts = -1.0
+    if let live = s.vehiclePowerWatts { watts = live }
+    let candidate = s.speedKmh <= 0.5 && watts > 30.0 && watts < 100.0
+    if !candidate {
+        tl.trickleSince = -1.0
+        return false
+    }
+    if tl.trickleSince < 0.0 || now < tl.trickleSince {
+        tl.trickleSince = now
+        return false
+    }
+    return (now - tl.trickleSince) >= 3.0
+}
+
+/// Advances the parked banner and returns just the presence, 0…1.
+///
+/// FluxVM has no wall clock and no tuple returns, so the frame delta comes in as `dt` and the
+/// elapsed time is read back with `evaParkElapsed()`. On the frame the timeline has to snap
+/// (`ctx.fx.didSnap`, which happens when BLE drops or the frame gap exceeds two seconds) the caller
+/// passes `dt = 0` and `snap = true`, and the banner jumps straight to its settled state instead of
+/// freezing half-deployed — a flung-out stand kills the link, so that is the common case.
+private func evaParkDeploy(locked: Bool, poweredOn: Bool?, speedKmh: Double, trickle: Bool, dt: Double, snap: Bool) -> Double {
+    let tl = evaParkTimeline
+    let step = dClamp(dt, 0.0, 0.12)
+
+    // Latch: power-off wipes `vehicleMainPowerOn` and the gear cache within seconds (BLE disconnects),
+    // so re-deriving the request every frame would drop the banner mid-animation. Hold it until the
+    // bike is demonstrably powered on again or actually rolling.
+    if locked { tl.latched = true }
+    // A powered bike normally clears the latch, but the H-style signature keeps power on while
+    // parked, so a live trickle has to hold it.
+    if speedKmh > 3.5 { tl.latched = false }
+    if poweredOn == true && !trickle { tl.latched = false }
+
+    if snap {
+        tl.presence = tl.latched ? 1.0 : 0.0
+        tl.elapsed = tl.latched ? 1.0 : 0.0
+        return tl.presence
+    }
+
+    let target = tl.latched ? 1.0 : 0.0
+    // Slightly slower on the way out so the release still reads as a deliberate retraction.
+    let tau = tl.latched ? 0.075 : 0.125
+    let a = 1.0 - dExp(-step / tau)
+    tl.presence += (target - tl.presence) * a
+
+    if tl.latched {
+        tl.elapsed = dMin(tl.elapsed + step, 8.0)
+    } else {
+        tl.elapsed = 0.0
+        if tl.presence < 0.004 { tl.presence = 0.0 }
+    }
+
+    if tl.presence > 0.999 { tl.presence = 1.0 }
+    return tl.presence
+}
+
+/// Seconds into the deploy timeline, for the staged reveals that read off it.
+private func evaParkElapsed() -> Double {
+    return evaParkTimeline.elapsed
+}
+
+/// Square root for the honeycomb ripple. FluxVM ships no `squareRoot()` and no `pow`, so this seeds
+/// with a doubling scan and finishes with six Newton steps: exact to well under a pixel, and it only
+/// runs on the two or three distance checks each frame.
+private func evaSqrt(_ x: Double) -> Double {
+    if x <= 0.0 {
+        return 0.0
+    }
+    var g = 1.0
+    var steps = 0
+    while g * g < x && steps < 40 {
+        g = g * 2.0
+        steps = steps + 1
+    }
+    var i = 0
+    while i < 6 {
+        g = 0.5 * (g + x / g)
+        i = i + 1
+    }
+    return g
+}
+
+/// `0 → 1` decelerating ramp; cheaper and steadier than a spring for short UI beats.
+private func evaEaseOutCubic(_ x: Double) -> Double {
+    let k = 1.0 - dClamp(x, 0.0, 1.0)
+    return 1.0 - k * k * k
+}
+
+/// Normalised progress of a stage that starts at `start` and lasts `len` seconds.
+private func evaStage(_ t: Double, _ start: Double, _ len: Double) -> Double {
+    return dClamp((t - start) / dMax(0.001, len), 0.0, 1.0)
+}
+
+/// Backdrop reads the same gear hue, so badge and ambient light can never drift apart.
+private func evaBackdropTint(_ label: String) -> DashColor {
+    if strLen(label) == 0 {
+        return evaAmber()
+    }
+    return evaGearHue(label)
+}
+
+private func evaBackdropLabel(_ ctx: DashThemeContext) -> String {
+    // A reported gear always wins: H must never be swallowed by the inferred P.
+    if strLen(ctx.fx.activeGearLabel) > 0 {
+        return evaNormalizeGear(ctx.fx.activeGearLabel)
+    }
+    if evaParkLocked(ctx) {
+        return "P"
+    }
+    return evaNormalizeGear(ctx.effectiveGear.label)
+}
+
+private func drawEvaBackdrop(canvas: DashCanvas, ctx: DashThemeContext) {
+    let sp = ctx.screen
+    let m = ctx.metrics
+
+    // Gear drives the plate hue. No gear signal at all leaves the original warm plate untouched,
+    // so bikes without gear reporting look exactly as before.
+    let label = evaBackdropLabel(ctx)
+    let tint = evaBackdropTint(label)
+    let isParkGear = label == "P" || label == "H"
+    let tintMix = isParkGear ? 1.0 : dClamp(ctx.fx.gearMix, 0.0, 1.0)
+    let pulse = dClamp(ctx.fx.gearShiftPulse, 0.0, 1.0)
+
+    canvas.fillLinearGradient(
+        rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height),
+        x1: 0.0, y1: 0.0, x2: 0.0, y2: sp.height,
+        colors: [
+            mixColor(rgba(9.0, 4.0, 10.0), tint, 0.02 * tintMix),
+            mixColor(rgba(19.0, 9.0, 18.0), tint, 0.20 * tintMix),
+            mixColor(rgba(28.0, 12.0, 22.0), tint, 0.15 * tintMix),
+            mixColor(rgba(9.0, 4.0, 9.0), tint, 0.02 * tintMix)
+        ],
+        locations: [0.0, 0.42, 0.74, 1.0]
+    )
+
+    // Core glow follows the gear tint instead of a fixed ember.
+    canvas.drawRadialGlow(
+        cx: sp.width * 0.42, cy: sp.height * 0.33, radius: sp.width * 0.36,
+        innerColor: withAlpha(mixColor(rgba(120.0, 52.0, 30.0), tint, tintMix), 0.10),
+        outerColor: rgba(0.0, 0.0, 0.0, 0.0)
+    )
+
+    // One-shot bloom on each gear change, so the hue swap reads as a shift rather than a glitch.
+    if pulse > 0.01 {
+        canvas.drawRadialGlow(
+            cx: sp.width * 0.42, cy: sp.height * 0.33, radius: sp.width * 0.66,
+            innerColor: withAlpha(tint, 0.26 * pulse),
+            outerColor: rgba(0.0, 0.0, 0.0, 0.0)
+        )
+    }
+
+    // Honeycomb field: identity stays amber on purpose - only the plate and glow follow the gear.
+    let r = mPx(m, 42.0)
+    let dx = r * 1.7320508
+    let dy = r * 1.5
+    let lineW = mLine(m, 1.0)
+    // Shift wave: on a gear change a ring of lit cells sweeps outward from the plate centre, so the
+    // entire panel reacts instead of only the badge. The distance work is skipped when idle.
+    let waveCx = sp.width * 0.5
+    let waveCy = sp.height * 0.5
+    let waveMax = evaSqrt(waveCx * waveCx + waveCy * waveCy)
+    let waveFront = (1.0 - pulse) * waveMax * 1.12
+    let waveBand = r * 1.9
+    var row = 0
+    var cy = -r * 0.6
+    while cy < sp.height + r {
+        var cx = -r
+        if row % 2 == 1 {
+            cx = cx + dx * 0.5
+        }
+        while cx < sp.width + dx {
+            var cellAlpha = 0.075
+            if pulse > 0.02 {
+                let ex = cx - waveCx
+                let ey = cy - waveCy
+                let dist = evaSqrt(ex * ex + ey * ey)
+                let near = dClamp(1.0 - dAbs(dist - waveFront) / waveBand, 0.0, 1.0)
+                cellAlpha = cellAlpha + near * 0.85 * pulse
+            }
+            canvas.strokePath(
+                path: evaHexPath(cx, cy, r),
+                color: rgba(232.0, 137.0, 42.0, cellAlpha),
+                lineWidth: lineW,
+                cap: DashLineCap.butt,
+                join: DashLineJoin.miter,
+                dash: nil
+            )
+            cx = cx + dx
+        }
+        row = row + 1
+        cy = cy + dy
+    }
+
+    // Horizontal scan band on the same pulse: sweeps top to bottom while the ring expands.
+    if pulse > 0.02 {
+        let scanCol = mixColor(tint, rgba(255.0, 255.0, 255.0), 0.45)
+        let bandY = (1.0 - pulse) * sp.height
+        let bandH = mHy(m, 72.0)
+        canvas.fillLinearGradient(
+            rect: DashRect(x: 0.0, y: bandY - bandH * 0.5, width: sp.width, height: bandH),
+            x1: 0.0, y1: bandY - bandH * 0.5, x2: 0.0, y2: bandY + bandH * 0.5,
+            colors: [
+                withAlpha(scanCol, 0.0),
+                withAlpha(scanCol, 0.22 * pulse),
+                withAlpha(scanCol, 0.0)
+            ],
+            locations: [0.0, 0.5, 1.0]
+        )
+    }
+
+    // Pilot overlay: only at a standstill, and never in park. Both park gears (P, H) keep her off
+    // the plate; 4.3" drops her because there is no room behind the readings.
+    if sp.width >= 700.0 {
+        let figA = evaFigureDeploy(
+            name: evaFigureName(label),
+            showable: !isParkGear,
+            speedKmh: ctx.s.speedKmh,
+            dt: ctx.fx.dt,
+            snap: ctx.fx.didSnap
+        )
+        let figCur = evaFigureCurrent()
+        let figPrev = evaFigurePrevious()
+        let figSwap = evaFigureSwap()
+        if figA > 0.004 && strLen(figCur) > 0 {
+            let figHC = sp.height * evaFigureHeight(figCur)
+            let figWC = figHC * evaFigureAspect(figCur)
+            let figCx = sp.width * 0.5
+            // Rises into place on entry and settles back down on exit; never a hard cut.
+            let figCy = sp.height * evaFigureCenterY(figCur) + (1.0 - evaEaseOutCubic(figA)) * mHy(m, 10.0)
+            let enterScale = 0.945 + 0.055 * evaEaseOutCubic(figA)
+            let swapEase = evaEaseOutCubic(figSwap)
+            let lift = mHy(m, 12.0)
+            let swapping = figSwap < 1.0 && strLen(figPrev) > 0
+
+            // Outgoing unit drifts up and dissolves, keeping its own frame so it never jumps shape.
+            if swapping {
+                let figHP = sp.height * evaFigureHeight(figPrev)
+                let figWP = figHP * evaFigureAspect(figPrev)
+                let prevCy = sp.height * evaFigureCenterY(figPrev) + (1.0 - evaEaseOutCubic(figA)) * mHy(m, 10.0)
+                canvas.drawImage(
+                    name: figPrev,
+                    cx: figCx,
+                    cy: prevCy - lift * swapEase,
+                    width: figWP,
+                    height: figHP,
+                    anchorX: 0.5,
+                    anchorY: 0.5,
+                    rotationDeg: 0.0,
+                    scaleX: enterScale * (1.0 - 0.02 * swapEase),
+                    scaleY: enterScale * (1.0 - 0.02 * swapEase),
+                    alpha: figA * (1.0 - swapEase),
+                    additive: false
+                )
+            }
+
+            // Incoming unit rises from just below and settles at full size.
+            let incomingA = swapping ? figA * swapEase : figA
+            if incomingA > 0.004 {
+                let incomingScale = enterScale * (0.962 + 0.038 * swapEase)
+                canvas.drawImage(
+                    name: figCur,
+                    cx: figCx,
+                    cy: figCy + lift * (1.0 - swapEase),
+                    width: figWC,
+                    height: figHC,
+                    anchorX: 0.5,
+                    anchorY: 0.5,
+                    rotationDeg: 0.0,
+                    scaleX: incomingScale,
+                    scaleY: incomingScale,
+                    alpha: incomingA,
+                    additive: false
+                )
+            }
+        }
+    }
+
+    // Vignette to sink the panel edges, as on the reference plate.
+    canvas.fillLinearGradient(
+        rect: DashRect(x: 0.0, y: sp.height * 0.72, width: sp.width, height: sp.height * 0.28),
+        x1: 0.0, y1: sp.height * 0.72, x2: 0.0, y2: sp.height,
+        colors: [rgba(6.0, 2.0, 6.0, 0.0), rgba(6.0, 2.0, 6.0, 0.85)],
+        locations: [0.0, 1.0]
+    )
+}
+
+// MARK: - hero zones
+
+private func drawEvaBattery(
+    canvas: DashCanvas,
+    ctx: DashThemeContext,
+    pal: DashThemePalette,
+    x: Double,
+    y: Double,
+    w: Double,
+    alpha: Double
+) {
+    if alpha <= 0.02 {
+        return
+    }
+    let m = ctx.metrics
+    let b = ctx.battery
+    let amber = evaAmber()
+    // Bound explicitly: FluxVM has no force unwrap. A latched value is prefixed with "~" so a held
+    // reading is never mistaken for a live one.
+    var pct = 0
+    var pctFresh = false
+    if let bp = b.percent {
+        pct = bp
+        pctFresh = true
+        evaDataHold.pct = toDouble(bp)
+    }
+    if !pctFresh {
+        if evaDataHold.pct >= 0.0 {
+            pct = roundInt(evaDataHold.pct)
+        }
+    }
+    let pctFrac = dClamp(toDouble(pct) / 100.0, 0.0, 1.0)
+
+    canvas.drawText(
+        text: m.isCompactScreen ? "內部電源" : "內部電源 BATTERY",
+        x: x, y: y,
+        size: mSp(m, 10.5),
+        weight: DashFontWeight.bold,
+        color: withAlpha(pal.textMuted, 0.92 * alpha),
+        align: DashTextAlign.left
+    )
+
+    var numText = "--"
+    if pctFresh {
+        numText = "\(pct)"
+    }
+    if !pctFresh && evaDataHold.pct >= 0.0 {
+        numText = "~\(pct)"
+    }
+    let numSz = mSp(m, 44.0)
+    canvas.drawText(
+        text: numText,
+        x: x, y: y + mHy(m, 44.0),
+        size: numSz,
+        weight: DashFontWeight.heavy,
+        color: withAlpha(amber, alpha),
+        align: DashTextAlign.left,
+        monoDigits: true,
+        glowColor: withAlpha(amber, 0.22 * alpha)
+    )
+    canvas.drawText(
+        text: "%",
+        x: x + toDouble(strLen(numText)) * numSz * 0.62 + mPx(m, 2.0),
+        y: y + mHy(m, 50.0),
+        size: mSp(m, 16.0),
+        weight: DashFontWeight.heavy,
+        color: withAlpha(amber, 0.85 * alpha),
+        align: DashTextAlign.left
+    )
+
+    let barCol = pct <= 20 ? evaRed() : evaGreen()
+    evaSegments(
+        canvas: canvas, m: m,
+        x: x, y: y + mHy(m, 70.0),
+        w: w, h: mHy(m, 9.0),
+        count: 12, frac: pctFrac,
+        onCol: barCol, offCol: rgba(232.0, 137.0, 42.0, 0.16),
+        alpha: alpha
+    )
+
+    let rangeText = evaRangeText(ctx: ctx)
+    canvas.drawText(
+        text: rangeText,
+        x: x, y: y + mHy(m, 92.0),
+        size: mSp(m, 11.5),
+        weight: DashFontWeight.bold,
+        color: withAlpha(pal.textSecondary, 0.95 * alpha),
+        align: DashTextAlign.left,
+        monoDigits: true
+    )
+
+    if !m.isCompactScreen {
+        // FluxVM has no force unwrap, so the optional is bound explicitly.
+        var volt = ""
+        if let volts = b.voltageVolts {
+            volt = "\(fmt1(volts)) V"
+        }
+        if strLen(volt) > 0 {
+            canvas.drawText(
+                text: volt,
+                x: x, y: y + mHy(m, 110.0),
+                size: mSp(m, 10.0),
+                weight: DashFontWeight.bold,
+                color: withAlpha(pal.textMuted, 0.85 * alpha),
+                align: DashTextAlign.left,
+                monoDigits: true
+            )
+        }
+    }
+}
+
+private func evaRangeText(ctx: DashThemeContext) -> String {
+    // Bound explicitly: FluxVM has no force unwrap.
+    if let r = ctx.s.vehicleRangeKm {
+        return "續航 \(fmt1(r)) km"
+    }
+    return "續航 -- km"
+}
+
+private func drawEvaSpeed(
+    canvas: DashCanvas,
+    ctx: DashThemeContext,
+    pal: DashThemePalette,
+    cx: Double,
+    cy: Double,
+    size: Double,
+    ghost: Bool,
+    alpha: Double
+) {
+    let s = ctx.s
+    let speedText = "\(iMax(0, roundInt(s.speedKmh)))"
+
+    // Mecha readout: Chakra Petch (DashFontDesign.mecha) with a slight forward lean reads as
+    // a cockpit instrument panel instead of a rounded system font.
+    canvas.setFontDesign(design: DashFontDesign.mecha)
+
+    if ghost {
+        canvas.drawText(
+            text: speedText,
+            x: cx - mPx(ctx.metrics, 7.0), y: cy - mPx(ctx.metrics, 7.0),
+            size: size * 1.02,
+            weight: DashFontWeight.heavy,
+            color: rgba(244.0, 237.0, 228.0, 0.045 * alpha),
+            align: DashTextAlign.center,
+            monoDigits: true,
+            skew: 0.055,
+            kern: -1.0
+        )
+    }
+
+    canvas.drawText(
+        text: speedText,
+        x: cx, y: cy,
+        size: size,
+        weight: DashFontWeight.heavy,
+        color: rgba(244.0, 237.0, 228.0, alpha),
+        align: DashTextAlign.center,
+        monoDigits: true,
+        glowColor: rgba(232.0, 137.0, 42.0, 0.16 * alpha),
+        skew: 0.055,
+        kern: -1.0
+    )
+
+    canvas.setFontDesign(design: DashFontDesign.standard)
+
+    canvas.drawText(
+        text: ctx.metrics.isCompactScreen ? "KM/H" : "KM/H  時速",
+        x: cx, y: cy + size * 0.44,
+        size: mSp(ctx.metrics, 11.0),
+        weight: DashFontWeight.bold,
+        color: withAlpha(evaAmber(), 0.88 * alpha),
+        align: DashTextAlign.center,
+        kern: 1.2
+    )
+}
+
+private func drawEvaOutput(
+    canvas: DashCanvas,
+    ctx: DashThemeContext,
+    pal: DashThemePalette,
+    rightX: Double,
+    topY: Double,
+    alpha: Double
+) {
+    if alpha <= 0.02 {
+        return
+    }
+    let m = ctx.metrics
+    let pm = dClamp(ctx.fx.powerMix, 0.0, 1.0)
+
+    canvas.drawText(
+        text: "輸出 POWER",
+        x: rightX, y: topY,
+        size: mSp(m, 10.5),
+        weight: DashFontWeight.bold,
+        color: withAlpha(pal.textMuted, 0.92 * alpha),
+        align: DashTextAlign.right
+    )
+
+    // The BLE profile clears `vehiclePowerWatts` after 3 s without an update, which used to drive
+    // `powerMix` to zero and hand this whole zone to the G readout — on a real bike that reads as
+    // the power figure randomly disappearing. Keep showing the last non-zero reading while the link
+    // is up, and only fall through to G when there is no cached value either (a genuine 0 W idle
+    // still lands here, because a live 0 updates the cache and clears the hold).
+    let heldWatts = ctx.fx.lastValidPowerWatts
+    let holdPower = dAbs(heldWatts) > 1.0 && ctx.s.bleConnected
+    let showPower = pm > 0.02 || holdPower
+    let powerAlpha = pm > 0.02 ? pm : 0.55
+
+    if showPower {
+        // Hold the last live reading instead of unwrapping: FluxVM has no force unwrap.
+        var watts = heldWatts
+        if let liveWatts = ctx.s.vehiclePowerWatts {
+            watts = liveWatts
+        }
+        let kwText = fmt1(dAbs(watts) / 1000.0)
+        let isRegen = watts < -40.0
+        let col = isRegen ? evaPurple() : mixColor(evaAmber(), evaRed(), dClamp((ctx.fx.loadOutFrac - 0.78) / 0.22, 0.0, 1.0))
+        canvas.drawText(
+            text: kwText,
+            x: rightX, y: topY + mHy(m, 40.0),
+            size: mSp(m, 40.0),
+            weight: DashFontWeight.heavy,
+            color: withAlpha(col, alpha * powerAlpha),
+            align: DashTextAlign.right,
+            monoDigits: true,
+            glowColor: withAlpha(col, 0.26 * alpha * powerAlpha)
+        )
+        var unitText = isRegen ? "kW · 回收" : "kW"
+        if pm <= 0.02 {
+            unitText = "kW · 保持"
+        }
+        canvas.drawText(
+            text: unitText,
+            x: rightX, y: topY + mHy(m, 58.0),
+            size: mSp(m, 11.0),
+            weight: DashFontWeight.bold,
+            color: withAlpha(pal.textSecondary, alpha * powerAlpha),
+            align: DashTextAlign.right
+        )
+    }
+
+    if pm < 0.98 && !showPower {
+        let g = ctx.s.longitudinalG
+        canvas.drawText(
+            text: fmtSigned2(g),
+            x: rightX, y: topY + mHy(m, 40.0),
+            size: mSp(m, 34.0),
+            weight: DashFontWeight.heavy,
+            color: withAlpha(pal.textPrimary, alpha * (1.0 - pm)),
+            align: DashTextAlign.right,
+            monoDigits: true
+        )
+        canvas.drawText(
+            text: "G · 縱向",
+            x: rightX, y: topY + mHy(m, 58.0),
+            size: mSp(m, 11.0),
+            weight: DashFontWeight.bold,
+            color: withAlpha(pal.textSecondary, alpha * (1.0 - pm)),
+            align: DashTextAlign.right
+        )
+    }
+
+    let peak = ctx.s.peakPowerWatts
+    if peak > 10.0 {
+        canvas.drawText(
+            text: "峰值 \(fmt1(peak / 1000.0)) kW",
+            x: rightX, y: topY + mHy(m, 76.0),
+            size: mSp(m, 10.0),
+            weight: DashFontWeight.bold,
+            color: withAlpha(pal.textMuted, 0.85 * alpha),
+            align: DashTextAlign.right,
+            monoDigits: true
+        )
+    }
+}
+
+/// Second latch for the pilot cutout: it needs its own presence ramp, its own hysteresis around the
+/// standstill threshold, and a cross-fade slot for gear swaps. Same shared-reference contract as
+/// the park timeline — render calls are serialised on the render queue.
+private final class EvaFigureTimeline {
+    var presence: Double = 0.0
+    var latched: Bool = false
+    var current: String = ""
+    var previous: String = ""
+    var swapElapsed: Double = 9.0
+}
+
+private let evaFigureTimeline = EvaFigureTimeline()
+
+/// Advances the pilot cutout and returns the presence, 0…1.
+///
+/// `showable` is the static eligibility (not a park gear, wide enough panel); the speed gate and its
+/// hysteresis live in here so idle drift around the threshold can never flicker the portrait.
+/// FluxVM returns one value per function, so the current / previous names and the swap progress come
+/// back through the small accessors below instead of a tuple.
+private func evaFigureDeploy(
+    name: String,
+    showable: Bool,
+    speedKmh: Double,
+    dt: Double,
+    snap: Bool
+) -> Double {
+    let tl = evaFigureTimeline
+    let step = dClamp(dt, 0.0, 0.12)
+
+    // Enters below 2 km/h, leaves above 3.2: the gap is wider than the 0.5-1.5 km/h drift these
+    // controllers report at a standstill, so the cutout cannot strobe when the bike creeps.
+    if showable && speedKmh < 2.0 { tl.latched = true }
+    if !showable || speedKmh > 3.2 { tl.latched = false }
+
+    // Gear swaps cross-fade inside the same slot instead of popping to the next portrait. Queued
+    // before the ramp so a shift landing on the same frame as the entry still fades correctly.
+    if name != tl.current {
+        tl.previous = tl.current
+        tl.current = name
+        tl.swapElapsed = 0.0
+    }
+
+    if snap {
+        tl.presence = tl.latched ? 1.0 : 0.0
+        tl.swapElapsed = 9.0
+        return tl.presence
+    }
+
+    let target = tl.latched ? 1.0 : 0.0
+    // Out slightly slower than in: retracting should read as stepping back, not as a cut.
+    let tau = tl.latched ? 0.055 : 0.080
+    let a = 1.0 - dExp(-step / tau)
+    tl.presence += (target - tl.presence) * a
+    if tl.presence > 0.999 { tl.presence = 1.0 }
+    if tl.presence < 0.004 { tl.presence = 0.0 }
+
+    tl.swapElapsed = dMin(tl.swapElapsed + step, 9.0)
+    return tl.presence
+}
+
+private func evaFigureCurrent() -> String {
+    return evaFigureTimeline.current
+}
+
+private func evaFigurePrevious() -> String {
+    return evaFigureTimeline.previous
+}
+
+private func evaFigureSwap() -> Double {
+    return dClamp(evaFigureTimeline.swapElapsed / 0.18, 0.0, 1.0)
+}
+
+/// Portraits ship at their own aspect ratio: forcing a wide mech into the bust shot's 2:3 slot used
+/// to crop its shoulders and arms off. Height fraction lets a full-body unit read larger than a
+/// seated pilot without any slot clipping.
+///
+/// Split into three single-value lookups because FluxVM has no tuple returns; the three tables are
+/// kept adjacent so they read as one row per portrait.
+private func evaFigureAspect(_ name: String) -> Double {
+    if name == "evaconsole_02_berserk" { return 1.1667 }
+    if name == "evaconsole_asuka_coast" { return 1.295 }
+    return 0.6667
+}
+
+private func evaFigureHeight(_ name: String) -> Double {
+    // Full-body unit: fills the panel height. Entry plug cradle shot: sits high so the mid band
+    // underneath stays readable.
+    if name == "evaconsole_02_berserk" { return 0.708 }
+    if name == "evaconsole_asuka_coast" { return 0.772 }
+    return 0.62
+}
+
+private func evaFigureCenterY(_ name: String) -> Double {
+    // The cradle shot is a landscape composition (long metal seat + hex pad floor), so its vertical
+    // anchor lifts to 0.34 to keep the numbers in the middle of the panel uncovered.
+    if name == "evaconsole_02_berserk" { return 0.518 }
+    if name == "evaconsole_asuka_coast" { return 0.581 }
+    return 0.50
+}
+
+/// One pilot / unit per gear: the plate changes identity when you shift, and the two
+/// personalisation slots stay distinct from the fixed gears.
+private func evaFigureName(_ gear: String) -> String {
+    if gear == "A" {
+        return "evaconsole_asuka_school"
+    }
+    if gear == "E" {
+        return "evaconsole_asuka_casual"
+    }
+    if gear == "C" {
+        return "evaconsole_asuka_coast"
+    }
+    if gear == "F" {
+        return "evaconsole_02_berserk"
+    }
+    if gear == "X1" {
+        return "evaconsole_asuka_combat"
+    }
+    if gear == "X2" {
+        return "evaconsole_02"
+    }
+    return "evaconsole_asuka_school"
+}
+
+/// The firmware reports D / S for the C / F positions on this model, so both spellings collapse
+/// onto one letter and one colour. Without this the badge showed a raw D / S and the backdrop
+/// fell through to the amber fallback.
+private func evaNormalizeGear(_ label: String) -> String {
+    if label == "p" {
+        return "P"
+    }
+    if label == "h" {
+        return "H"
+    }
+    if label == "d" || label == "D" {
+        return "C"
+    }
+    if label == "s" || label == "S" {
+        return "F"
+    }
+    return label
+}
+
+/// Single source of truth for gear hue. Badge, backdrop and bloom all read this table.
+/// A 助力 ASSIST - mint, the softest end of the ladder
+/// E 经济 ECO    - the reference plate green
+/// C 滑行 COAST  - cool blue, no drive torque
+/// F 激烈 SPORT  - the reference plate red
+/// X1 个性化 1 / X2 个性化 2 - custom slots, deliberately off the strength ladder
+private func evaGearHue(_ label: String) -> DashColor {
+    if label == "A" {
+        return rgba(112.0, 226.0, 196.0)
+    }
+    if label == "E" {
+        return evaGreen()
+    }
+    if label == "C" || label == "D" {
+        return rgba(70.0, 179.0, 230.0)
+    }
+    if label == "F" || label == "S" {
+        return rgba(226.0, 62.0, 58.0)
+    }
+    if label == "X1" {
+        return rgba(142.0, 99.0, 200.0)
+    }
+    if label == "X2" {
+        return rgba(224.0, 96.0, 192.0)
+    }
+    if label == "P" || label == "H" {
+        return evaAmber()
+    }
+    return evaAmber()
+}
+
+private func evaGearColor(_ label: String) -> DashColor {
+    return evaGearHue(label)
+}
+
+private func drawEvaGearHex(
+    canvas: DashCanvas,
+    ctx: DashThemeContext,
+    cx: Double,
+    cy: Double,
+    r: Double,
+    alpha: Double
+) {
+    let m = ctx.metrics
+    let isLockedPark = evaParkLocked(ctx)
+    let rawLabel = strLen(ctx.fx.activeGearLabel) > 0 ? ctx.fx.activeGearLabel : ctx.effectiveGear.label
+    // Lowercase readings are normalised, and the inferred park only fills an empty reading so a
+    // reported H is never replaced by P.
+    let normalized = evaNormalizeGear(rawLabel)
+    let gearLabel = strLen(normalized) > 0 ? normalized : (isLockedPark ? "P" : "")
+    let isParkLabel = gearLabel == "P" || gearLabel == "H"
+    let mix = isParkLabel ? 1.0 : dClamp(ctx.fx.gearMix, 0.0, 1.0)
+    // Park keeps the badge readable: the hero dims to 8% around it, but P / H must stay legible.
+    let a = isParkLabel ? 0.88 : alpha * mix
+    if a <= 0.02 || strLen(gearLabel) == 0 {
+        return
+    }
+
+    let pulse = dClamp(ctx.fx.gearShiftPulse, 0.0, 1.0)
+    let col = evaGearColor(gearLabel)
+
+    canvas.fillPath(path: evaHexPath(cx, cy, r), color: rgba(9.0, 4.0, 8.0, 0.72 * a))
+
+    // Shift transition, three beats driving off one pulse: a shock ring expands outward, two arms
+    // sweep sideways off the hex edges, and the letter pops back down from oversized to rest.
+    if pulse > 0.02 {
+        let ringR = r + (1.0 - pulse) * r * 1.10
+        canvas.strokePath(
+            path: evaHexPath(cx, cy, ringR),
+            color: withAlpha(col, 0.58 * pulse * a),
+            lineWidth: mLine(m, 2.2),
+            cap: DashLineCap.butt,
+            join: DashLineJoin.miter,
+            dash: nil
+        )
+        canvas.strokePath(
+            path: evaHexPath(cx, cy, ringR + r * 0.18),
+            color: withAlpha(col, 0.26 * pulse * a),
+            lineWidth: mLine(m, 1.2),
+            cap: DashLineCap.butt,
+            join: DashLineJoin.miter,
+            dash: nil
+        )
+        let armX = r * (1.15 + (1.0 - pulse) * 1.5)
+        let armA = 0.62 * pulse * a
+        canvas.drawLine(
+            x1: cx - armX, y1: cy, x2: cx - r * 0.95, y2: cy,
+            color: withAlpha(col, armA), width: mLine(m, 1.6), cap: DashLineCap.round
+        )
+        canvas.drawLine(
+            x1: cx + r * 0.95, y1: cy, x2: cx + armX, y2: cy,
+            color: withAlpha(col, armA), width: mLine(m, 1.6), cap: DashLineCap.round
+        )
+    }
+
+    canvas.strokePath(
+        path: evaHexPath(cx, cy, r),
+        color: withAlpha(col, (0.92 - 0.30 * pulse) * a),
+        lineWidth: mLine(m, 1.6),
+        cap: DashLineCap.butt,
+        join: DashLineJoin.miter,
+        dash: nil
+    )
+    canvas.strokePath(
+        path: evaHexPath(cx, cy, r * 0.80),
+        color: withAlpha(col, 0.30 * a),
+        lineWidth: mLine(m, 1.0),
+        cap: DashLineCap.butt,
+        join: DashLineJoin.miter,
+        dash: nil
+    )
+
+    let multi = strLen(gearLabel) >= 2
+    let pop = 1.0 + 0.30 * pulse
+    canvas.drawText(
+        text: gearLabel,
+        x: cx, y: cy,
+        size: mSp(m, (multi ? 16.0 : 22.0) * pop),
+        weight: DashFontWeight.heavy,
+        color: withAlpha(col, a * (1.0 - 0.55 * pulse)),
+        align: DashTextAlign.center,
+        monoDigits: true,
+        glowColor: withAlpha(col, 0.30 * a)
+    )
+}
+
+// MARK: - mid band
+
+private func drawEvaWave(
+    canvas: DashCanvas,
+    ctx: DashThemeContext,
+    pal: DashThemePalette,
+    x: Double,
+    y: Double,
+    w: Double,
+    h: Double,
+    alpha: Double
+) {
+    if alpha <= 0.02 {
+        return
+    }
+    let m = ctx.metrics
+    let s = ctx.s
+
+    canvas.drawText(
+        text: "机体 G 值曲线",
+        x: x, y: y + mHy(m, 6.0),
+        size: mSp(m, 10.0),
+        weight: DashFontWeight.bold,
+        color: withAlpha(pal.textMuted, 0.9 * alpha),
+        align: DashTextAlign.left
+    )
+
+    let top = y + mHy(m, 18.0)
+    let bot = y + h
+    let chartH = dMax(12.0, bot - top)
+
+    // Zero-G centre line is the reference the trace breathes around.
+    var grid = 0
+    while grid <= 2 {
+        let gy = top + chartH * toDouble(grid) / 2.0
+        let isZero = grid == 1
+        canvas.drawLine(
+            x1: x, y1: gy, x2: x + w, y2: gy,
+            color: withAlpha(evaAmber(), (isZero ? 0.24 : 0.08) * alpha),
+            width: mLine(m, isZero ? 1.4 : 1.0),
+            cap: DashLineCap.butt
+        )
+        grid += 1
+    }
+
+    // The trace is a first difference of speedHistory, i.e. acceleration per sample, drawn
+    // symmetrically around the zero line so braking dips below and pulling away rises above.
+    let hist = s.speedHistory
+    let count = hist.count
+    if count >= 3 {
+        var peak = 1.2
+        var k = 1
+        while k < count {
+            let d = dAbs(hist[k] - hist[k - 1])
+            if d > peak {
+                peak = d
+            }
+            k += 1
+        }
+        let midY = bot - chartH * 0.5
+        let halfSpan = chartH * 0.42
+        let denom = dMax(1.0, toDouble(count - 2))
+        let trace = DashPath()
+        var i = 1
+        while i < count {
+            let u = toDouble(i - 1) / denom
+            let px = x + w * dMin(1.0, u)
+            let g = dClamp((hist[i] - hist[i - 1]) / peak, -1.0, 1.0)
+            let py = midY - halfSpan * g
+            if i == 1 {
+                trace.moveTo(px, py)
+            } else {
+                trace.lineTo(px, py)
+            }
+            i += 1
+        }
+        canvas.strokePath(
+            path: trace,
+            color: withAlpha(rgba(226.0, 236.0, 255.0), 0.92 * alpha),
+            lineWidth: mLine(m, 2.0),
+            cap: DashLineCap.round,
+            join: DashLineJoin.round,
+            dash: nil
+        )
+    }
+}
+
+private func drawEvaLoad(
+    canvas: DashCanvas,
+    ctx: DashThemeContext,
+    pal: DashThemePalette,
+    x: Double,
+    y: Double,
+    w: Double,
+    h: Double,
+    alpha: Double
+) {
+    if alpha <= 0.02 {
+        return
+    }
+    let m = ctx.metrics
+    let outFrac = dClamp(ctx.fx.loadOutFrac, 0.0, 1.0)
+    let regenFrac = dClamp(ctx.fx.loadRegenFrac, 0.0, 1.0)
+    let isRegen = regenFrac > 0.02 && regenFrac >= outFrac
+    let frac = isRegen ? regenFrac : outFrac
+    // Output reads blue, regen reads green — one colour per energy direction, no gradient soup.
+    let outCol = rgba(70.0, 179.0, 230.0)
+    let col = isRegen ? evaGreen() : mixColor(outCol, rgba(146.0, 226.0, 255.0), dClamp((frac - 0.55) / 0.45, 0.0, 1.0))
+
+    canvas.drawText(
+        text: isRegen ? "回收 REGEN" : "負載 LOAD",
+        x: x + w, y: y + mHy(m, 6.0),
+        size: mSp(m, 10.0),
+        weight: DashFontWeight.bold,
+        color: withAlpha(isRegen ? evaGreen() : outCol, 0.92 * alpha),
+        align: DashTextAlign.right
+    )
+
+    let barY = y + mHy(m, 24.0)
+    let barH = mHy(m, 12.0)
+    evaSegments(
+        canvas: canvas, m: m,
+        x: x, y: barY, w: w, h: barH,
+        count: 16, frac: frac,
+        onCol: col, offCol: rgba(255.0, 255.0, 255, 0.10),
+        alpha: alpha
+    )
+
+    canvas.drawText(
+        text: "\(roundInt(frac * 100.0))%",
+        x: x + w, y: barY + barH + mHy(m, 12.0),
+        size: mSp(m, 13.0),
+        weight: DashFontWeight.heavy,
+        color: withAlpha(col, 0.95 * alpha),
+        align: DashTextAlign.right,
+        monoDigits: true
+    )
+
+    // Hazard ticks mark the redline zone of the load meter.
+    canvas.fillRect(
+        rect: DashRect(x: x + w - mPx(m, 3.0), y: barY, width: mPx(m, 3.0), height: barH),
+        color: withAlpha(evaRed(), 0.55 * alpha)
+    )
+}
+
+/// Which gears actually carry the boost. Sport and the two custom slots have it, the cruise
+/// gears do not, so the gauge reads as offline there.
+private func evaHasNitro(_ gear: String) -> Bool {
+    return gear == "C" || gear == "F" || gear == "X1" || gear == "X2"
+}
+
+// MARK: - nitro meter
+
+/// Nitrogen meter: sits between the speed wave and the load meter. The vehicle has no nitrogen
+/// channel, so the fill follows throttle power — it climbs as you open the throttle and falls
+/// back when you coast.
+private func drawEvaNitro(
+    canvas: DashCanvas,
+    ctx: DashThemeContext,
+    pal: DashThemePalette,
+    gear: String,
+    x: Double,
+    y: Double,
+    w: Double,
+    h: Double,
+    alpha: Double
+) {
+    if alpha <= 0.02 || w <= 1.0 {
+        return
+    }
+    let m = ctx.metrics
+    let s = ctx.s
+    let hasN2 = evaHasNitro(gear)
+    let pulse = dClamp(ctx.fx.gearShiftPulse, 0.0, 1.0)
+    // The shift pulse decays 1 -> 0 and doubles as the transition progress, no stored state:
+    // gears with boost charge up from empty to the live value, gears without it vent 100% -> 0.
+    // v1.6.8+ puts a real Nitro tank on the snapshot: use the live level when the vehicle actually
+    // reports one, otherwise keep falling back to the throttle-power estimate.
+    let tankLive = ctx.s.nitro.isEnabled && (ctx.s.nitro.hasTank || ctx.s.nitro.isActive)
+    let tankBurning = ctx.s.nitro.isActive && tankLive
+    let target = tankLive ? dClamp(ctx.s.nitro.levelPercent / 100.0, 0.0, 1.0) : dClamp(ctx.fx.powerMix, 0.0, 1.0)
+    let shown = hasN2 ? target * (1.0 - pulse) : pulse
+    let dim = hasN2 ? 1.0 : (0.38 + 0.62 * pulse)
+    let load = hasN2 ? (1.0 - pulse) : 0.0
+    let frac = shown
+    let t = evaClockNow()
+    // Two motion beats, both cheap: the gauge breathes once it nears full, and flares for a
+    // moment whenever the gear changes. Everything else stays a plain read-out.
+    let nearFull = dClamp((frac - 0.86) / 0.14, 0.0, 1.0)
+    let breathe = 0.5 + 0.5 * dSin(t * 6.2)
+    let shiftPulse = dClamp(ctx.fx.gearShiftPulse, 0.0, 1.0)
+    // A real Nitro burn overrides the ambient breathe: the gauge stays lit for as long as it lasts.
+    let burnGlow = tankBurning ? (0.55 + 0.45 * breathe) : 0.0
+    let flare = dClamp(
+        dMax(nearFull * breathe * 0.5, burnGlow) + shiftPulse * 0.65,
+        0.0,
+        1.0
+    )
+    let hot = mixColor(
+        mixColor(
+            rgba(170.0, 22.0, 30.0),
+            rgba(255.0, 92.0, 74.0),
+            dClamp((frac - 0.72) / 0.28, 0.0, 1.0)
+        ),
+        rgba(255.0, 236.0, 232.0),
+        flare
+    )
+
+    canvas.drawText(
+        text: hasN2 ? "同步率 SYNC" : (pulse > 0.02 ? "同步率 · 排空" : "同步率 · 離線"),
+        x: x, y: y + mHy(m, 6.0),
+        size: mSp(m, 10.0),
+        weight: DashFontWeight.bold,
+        color: withAlpha(
+            hasN2 ? rgba(214.0, 48.0, 56.0)
+                  : (pulse > 0.02 ? rgba(206.0, 84.0, 74.0) : rgba(128.0, 104.0, 100.0)),
+            0.9 * alpha
+        ),
+        align: DashTextAlign.left
+    )
+
+    let barY = y + mHy(m, 24.0)
+    let barH = mHy(m, 12.0)
+    evaSegments(
+        canvas: canvas, m: m,
+        x: x, y: barY, w: w, h: barH,
+        count: 12, frac: frac,
+        onCol: hot, offCol: rgba(255.0, 255.0, 255, 0.10),
+        alpha: alpha
+    )
+
+    canvas.drawText(
+        text: (hasN2 || pulse > 0.02) ? "\(roundInt(frac * 100.0))%" : "--",
+        x: x, y: barY + barH + mHy(m, 12.0),
+        size: mSp(m, 13.0),
+        weight: DashFontWeight.heavy,
+        color: withAlpha(
+            hasN2 ? rgba(222.0, 60.0, 62.0)
+                  : (pulse > 0.02 ? rgba(214.0, 92.0, 80.0) : rgba(120.0, 98.0, 94.0)),
+            0.95 * alpha
+        ),
+        align: DashTextAlign.left,
+        monoDigits: true
+    )
+
+    // Charging head: a bright tick rides the leading edge while the bar loads in.
+    if hasN2 && load < 0.985 && frac > 0.02 {
+        let headX = x + w * frac
+        canvas.drawLine(
+            x1: headX, y1: barY - mHy(m, 2.0), x2: headX, y2: barY + barH + mHy(m, 2.0),
+            color: withAlpha(rgba(255.0, 236.0, 232.0), 0.9 * alpha),
+            width: mLine(m, 2.0),
+            cap: DashLineCap.round
+        )
+    }
+}
+
+// MARK: - entry
+
+public func drawEvaConsoleTheme(
+    canvas: DashCanvas,
+    powerFX: PowerFXState,
+    reactiveFX: ReactiveThemeState,
+    s: TelemetrySnapshot
+) {
+    let ctx = beginReactiveThemeFrame(
+        themeKey: "evaconsole_hot",
+        canvas: canvas,
+        state: reactiveFX,
+        powerFX: powerFX,
+        s: s
+    )
+    evaClockTick(dt: ctx.fx.dt)
+    let pal = makeEvaPalette()
+    let stage = resolveResponsiveStage(ctx: ctx, policy: UpperLayoutPolicy.expandHeroWhenNoNav)
+    let m = ctx.metrics
+    let sp = ctx.screen
+    let hero = stage.upperHeroSlot.rect
+    let navMix = dClamp(stage.navMixEase, 0.0, 1.0)
+    let leftAlpha = 1.0 - navMix
+    let parkMix = dClamp(1.0 - s.speedKmh / 3.0, 0.0, 1.0)
+    // Standstill visuals split in two: the dim-down follows speed on its own, but the park banner
+    // and its hazard wings belong to the parked state only. A bike stopped in A/E/C/F keeps its
+    // READY chip instead of claiming to be parked.
+    //
+    // Trigger source: `evaParkLocked` (lock bit of DIS 0x01:0xB2 + speed 0). The BLE profile has no
+    // kickstand field, so a deployed stand is only visible through the lock it causes.
+    // Two standstill signatures share one banner: power cut with the wheel stopped, or a steady
+    // 10-150 W trickle with the wheel stopped for two seconds (the H-gear case).
+    let tricklePark = evaParkTrickle(s, now: evaClockNow())
+    let parkRequested = evaParkRequest(s) || tricklePark
+    let parkShow = evaParkDeploy(
+        locked: parkRequested,
+        poweredOn: s.vehicleMainPowerOn,
+        speedKmh: s.speedKmh,
+        trickle: tricklePark,
+        dt: ctx.fx.dt,
+        snap: ctx.fx.didSnap
+    )
+    let parkT = evaParkElapsed()
+    let parkWings = evaEaseOutCubic(evaStage(parkT, 0.0, 0.22))
+    let parkGrow = evaEaseOutCubic(evaStage(parkT, 0.07, 0.26))
+    // Gear label still feeds the sync meter (nitro availability is per gear, not per state).
+    let standGear = evaBackdropLabel(ctx)
+
+    // 1. Full-panel honeycomb + warm core, painted before keep-out clipping (Spec v3.5 dynamic rule).
+    drawEvaBackdrop(canvas: canvas, ctx: ctx)
+
+    // 2. Parked hazard wings span the whole panel edge-to-edge; the plate covers the seam later.
+    let plateW = mWx(m, 252.0)
+    let plateH = mHy(m, 60.0)
+    let plateX = hero.midX - plateW * 0.5
+    let plateY = hero.midY - plateH * 0.5
+    if parkShow > 0.004 {
+        // Wings unroll outward from the plate instead of appearing whole.
+        let wingAlpha = parkShow * (0.30 + 0.34 * parkWings)
+        let leftW = plateX * parkWings
+        let rightW = (sp.width - plateX - plateW) * parkWings
+        if leftW > 0.5 {
+            evaHazardBand(canvas: canvas, m: m, x: plateX - leftW, y: plateY, w: leftW, h: plateH, alpha: wingAlpha)
+        }
+        if rightW > 0.5 {
+            evaHazardBand(canvas: canvas, m: m, x: plateX + plateW, y: plateY, w: rightW, h: plateH, alpha: wingAlpha)
+        }
+    }
+
+    // 3. Readable HUD is clipped strictly outside the vehicle keep-outs.
+    canvas.save()
+    canvas.clipOutKeepouts()
+
+    // 3a. Hero corner brackets — the plate framing from the reference.
+    let arm = mWx(m, 14.0)
+    let inset = mWx(m, 3.0)
+    let bracketCol = withAlpha(evaAmber(), 0.30)
+    let bracketW = mLine(m, 1.4)
+    canvas.drawLine(x1: hero.minX + inset, y1: hero.minY + inset + arm, x2: hero.minX + inset, y2: hero.minY + inset, color: bracketCol, width: bracketW, cap: DashLineCap.butt)
+    canvas.drawLine(x1: hero.minX + inset, y1: hero.minY + inset, x2: hero.minX + inset + arm, y2: hero.minY + inset, color: bracketCol, width: bracketW, cap: DashLineCap.butt)
+    canvas.drawLine(x1: hero.maxX - inset - arm, y1: hero.minY + inset, x2: hero.maxX - inset, y2: hero.minY + inset, color: bracketCol, width: bracketW, cap: DashLineCap.butt)
+    canvas.drawLine(x1: hero.maxX - inset, y1: hero.minY + inset, x2: hero.maxX - inset, y2: hero.minY + inset + arm, color: bracketCol, width: bracketW, cap: DashLineCap.butt)
+    canvas.drawLine(x1: hero.minX + inset, y1: hero.maxY - inset - arm, x2: hero.minX + inset, y2: hero.maxY - inset, color: bracketCol, width: bracketW, cap: DashLineCap.butt)
+    canvas.drawLine(x1: hero.minX + inset, y1: hero.maxY - inset, x2: hero.minX + inset + arm, y2: hero.maxY - inset, color: bracketCol, width: bracketW, cap: DashLineCap.butt)
+    canvas.drawLine(x1: hero.maxX - inset - arm, y1: hero.maxY - inset, x2: hero.maxX - inset, y2: hero.maxY - inset, color: bracketCol, width: bracketW, cap: DashLineCap.butt)
+    canvas.drawLine(x1: hero.maxX - inset, y1: hero.maxY - inset - arm, x2: hero.maxX - inset, y2: hero.maxY - inset, color: bracketCol, width: bracketW, cap: DashLineCap.butt)
+
+    // 3b. Battery zone (collapses first when the map docks).
+    let heroPadX = mWx(m, 8.0)
+    let batteryW = mWx(m, 118.0)
+    drawEvaBattery(
+        canvas: canvas, ctx: ctx, pal: pal,
+        x: hero.minX + heroPadX,
+        y: hero.minY + mHy(m, 26.0),
+        w: batteryW,
+        alpha: leftAlpha * (1.0 - 0.92 * parkMix)
+    )
+
+    // 3c. Speed: zone width shrinks with the battery zone so digits never crowd the map.
+    let outW = mWx(m, 132.0)
+    let zoneL = hero.minX + heroPadX + batteryW * leftAlpha + mWx(m, 6.0)
+    let zoneR = hero.maxX - heroPadX - outW
+    let speedCx = (zoneL + zoneR) * 0.5
+    let speedText = "\(iMax(0, roundInt(s.speedKmh)))"
+    let fitPt = (zoneR - zoneL) / (toDouble(iMax(2, strLen(speedText))) * 0.68)
+    let heightPt = dClamp(hero.height * 0.56, 92.0, 190.0) * (strLen(speedText) >= 3 ? 1.0 : 1.10)
+    let speedSz = dMin(dMin(mSp(m, heightPt), fitPt), hero.height * 0.58)
+    let speedCy = hero.midY + mHy(m, 6.0)
+    drawEvaSpeed(
+        canvas: canvas, ctx: ctx, pal: pal,
+        cx: speedCx, cy: speedCy, size: speedSz,
+        ghost: !m.isCompactScreen,
+        alpha: 1.0 - parkMix
+    )
+
+    // 3d. Status tag above the digits: READY / PARK.
+    let tagW = mWx(m, 78.0)
+    let tagH = mHy(m, 21.0)
+    let tagY = hero.minY + mHy(m, 12.0)
+    let tagParked = parkShow > 0.5
+    let tagCol = tagParked ? evaAmber() : evaGreen()
+    let tagText = tagParked ? "PARK" : "READY"
+    canvas.fillPath(
+        path: evaPlatePath(speedCx - tagW * 0.5, tagY, tagW, tagH, mHy(m, 7.0)),
+        color: withAlpha(tagCol, 0.16)
+    )
+    canvas.strokePath(
+        path: evaPlatePath(speedCx - tagW * 0.5, tagY, tagW, tagH, mHy(m, 7.0)),
+        color: withAlpha(tagCol, 0.85),
+        lineWidth: mLine(m, 1.2),
+        cap: DashLineCap.butt,
+        join: DashLineJoin.miter,
+        dash: nil
+    )
+    canvas.drawText(
+        text: tagText,
+        x: speedCx, y: tagY + tagH * 0.5,
+        size: mSp(m, 11.0),
+        weight: DashFontWeight.heavy,
+        color: withAlpha(tagCol, 0.95),
+        align: DashTextAlign.center,
+        kern: 2.0
+    )
+
+    // 3e. Gear hex emblem + output zone on the right.
+    let outRight = hero.maxX - heroPadX
+    drawEvaGearHex(
+        canvas: canvas, ctx: ctx,
+        cx: outRight - mWx(m, 22.0),
+        cy: hero.minY + mHy(m, 34.0),
+        r: mWx(m, 21.0),
+        // The badge never dims with the hero: at a standstill the gear is the one thing
+        // worth reading, so P / H hold 0.88 and every riding gear stays fully lit.
+        alpha: 1.0
+    )
+    drawEvaOutput(
+        canvas: canvas, ctx: ctx, pal: pal,
+        rightX: outRight,
+        topY: hero.minY + mHy(m, 64.0),
+        alpha: 1.0 - 0.92 * parkMix
+    )
+
+    // 3f. Telemetry source chip, kept in the hero's lower-left gutter.
+    let src = sourceIndicator(s: s, darkStyle: true)
+    let srcX = hero.minX + heroPadX
+    let srcY = hero.maxY - mHy(m, 12.0)
+    canvas.fillCircle(cx: srcX + mPx(m, 3.0), cy: srcY, radius: mPx(m, 3.0), color: withAlpha(src.color, 0.86))
+    canvas.drawText(
+        text: src.label,
+        x: srcX + mPx(m, 11.0), y: srcY,
+        size: mSp(m, 10.0),
+        weight: DashFontWeight.bold,
+        color: withAlpha(pal.textMuted, 0.88),
+        align: DashTextAlign.left,
+        monoDigits: true
+    )
+
+    // 3g. Map viewport (docks left, mirrors right on top-left keepout vehicles).
+    drawNavViewportWidget(
+        canvas: canvas,
+        slot: stage.navSlot,
+        slideOffsetX: stage.navSlideOffsetX,
+        ctx: ctx,
+        pal: pal,
+        frameStyle: NavFrameStyle.seamlessVignette
+    )
+
+    // 3h. Parked plate: grows out of a hairline, then the glyphs drop in one by one.
+    if parkShow > 0.004 {
+        let plateHNow = dMax(mHy(m, 2.0), plateH * parkGrow)
+        let plateYNow = hero.midY - plateHNow * 0.5
+        let cutNow = dMin(mHy(m, 12.0), plateHNow * 0.42)
+        let plateA = parkShow * evaStage(parkT, 0.0, 0.09)
+        let platePath = evaPlatePath(plateX, plateYNow, plateW, plateHNow, cutNow)
+
+        canvas.fillPath(path: platePath, color: rgba(10.0, 4.0, 9.0, 0.94 * plateA))
+        canvas.strokePath(
+            path: platePath,
+            color: withAlpha(evaHazard(), 0.92 * plateA),
+            lineWidth: mLine(m, 1.8),
+            cap: DashLineCap.butt,
+            join: DashLineJoin.miter,
+            dash: nil
+        )
+
+        // Latched outline: a thin amber frame that keeps breathing while the bike stays parked.
+        if parkT > 0.42 {
+            let breathe = 0.5 + 0.5 * dSin((parkT - 0.42) * 2.3)
+            let pad = mLine(m, 3.0)
+            canvas.strokePath(
+                path: evaPlatePath(
+                    plateX - pad, plateYNow - pad,
+                    plateW + pad * 2.0, plateHNow + pad * 2.0,
+                    cutNow + pad * 0.7
+                ),
+                color: withAlpha(evaHazard(), 0.30 * parkShow * breathe),
+                lineWidth: mLine(m, 1.0),
+                cap: DashLineCap.butt,
+                join: DashLineJoin.miter,
+                dash: nil
+            )
+        }
+
+        // 駐車中 drops in character by character, 45 ms apart.
+        let headSize = mSp(m, 24.0)
+        let headA = parkShow * evaStage(parkT, 0.24, 0.10)
+        if headA > 0.01 && plateHNow > mHy(m, 30.0) {
+            let glyphs: [String] = ["駐", "車", "中"]
+            let slot = headSize * 1.16
+            for idx in 0..<3 {
+                let start = 0.24 + toDouble(idx) * 0.045
+                let glyphA = headA * evaStage(parkT, start, 0.11)
+                if glyphA <= 0.01 { continue }
+                let drop = (1.0 - evaEaseOutCubic(evaStage(parkT, start, 0.16))) * mHy(m, 10.0)
+                canvas.drawText(
+                    text: glyphs[idx],
+                    x: hero.midX + (toDouble(idx) - 1.0) * slot,
+                    y: plateY + plateH * 0.40 + drop,
+                    size: headSize,
+                    weight: DashFontWeight.heavy,
+                    color: withAlpha(rgba(244.0, 237.0, 228.0), glyphA),
+                    align: DashTextAlign.center,
+                    kern: 0.0
+                )
+            }
+        }
+
+        let subA = parkShow * evaStage(parkT, 0.34, 0.13)
+        if subA > 0.01 && plateHNow > mHy(m, 46.0) {
+            canvas.drawText(
+                text: "PARKED · 動力停止",
+                x: hero.midX, y: plateY + plateH * 0.74,
+                size: mSp(m, 9.5),
+                weight: DashFontWeight.bold,
+                color: withAlpha(evaHazard(), 0.85 * subA),
+                align: DashTextAlign.center,
+                kern: 1.4
+            )
+        }
+
+        // Single scan pass on deploy; never repeats while the plate just sits there.
+        if parkT < 0.62 {
+            let scanP = evaEaseOutCubic(evaStage(parkT, 0.04, 0.44))
+            let scanY = plateY + plateH * scanP
+            let scanA = parkShow * 0.55 * evaStage(parkT, 0.04, 0.06) * (1.0 - evaStage(parkT, 0.40, 0.18))
+            if scanA > 0.01 {
+                canvas.fillRect(
+                    rect: DashRect(
+                        x: plateX + mWx(m, 3.0),
+                        y: scanY - mHy(m, 1.1),
+                        width: plateW - mWx(m, 6.0),
+                        height: mHy(m, 2.2)
+                    ),
+                    color: withAlpha(evaHazard(), scanA)
+                )
+            }
+        }
+    }
+
+    // 3i. Mid band: hazard divider, speed sync wave, discrete load meter.
+    let mid = stage.midLoadSlot.rect
+    evaHazardBand(canvas: canvas, m: m, x: 0.0, y: mid.minY, w: sp.width, h: mHy(m, 7.0), alpha: 1.0)
+
+    let midTop = mid.minY + mHy(m, 15.0)
+    let midH = dMax(30.0, mid.maxY - midTop - mHy(m, 2.0))
+    // Three columns: half-width speed wave, nitrogen meter, load meter.
+    let gap = mWx(m, 22.0)
+    let waveW = (mid.width - mWx(m, 18.0)) * 0.29
+    let loadWTarget = mid.width - (mid.width - mWx(m, 18.0)) * 0.58 - gap
+    let n2W = mid.width - waveW - loadWTarget - gap * 2.0
+    let drawN2 = n2W > mWx(m, 74.0) && sp.width >= 700.0
+
+    drawEvaWave(
+        canvas: canvas, ctx: ctx, pal: pal,
+        x: mid.minX, y: midTop, w: waveW, h: midH,
+        alpha: 1.0
+    )
+
+    var loadX = mid.minX + waveW + gap
+    if drawN2 {
+        drawEvaNitro(
+            canvas: canvas, ctx: ctx, pal: pal, gear: standGear,
+            x: mid.minX + waveW + gap, y: midTop, w: n2W, h: midH,
+            alpha: 1.0
+        )
+        loadX = mid.minX + waveW + n2W + gap * 2.0
+    }
+
+    drawEvaLoad(
+        canvas: canvas, ctx: ctx, pal: pal,
+        x: loadX,
+        y: midTop,
+        w: mid.maxX - loadX,
+        h: midH,
+        alpha: 1.0
+    )
+
+    // 3j. Lower deck: optional TPMS row, hairline, then four bordered cells.
+    let lowX0 = stage.lowerLeftSlot.rect.minX
+    let lowX1 = stage.lowerRightSlot.rect.maxX
+    let span = dMax(140.0, lowX1 - lowX0)
+    var rowTop = stage.lowerLeftSlot.rect.minY + mHy(m, 1.0)
+
+    if hasPriorityTirePressure(ctx) {
+        let tpW = dMin(span, mWx(m, 300.0))
+        drawTirePressureWidget(
+            canvas: canvas,
+            rect: DashRect(x: lowX0 + (span - tpW) * 0.5, y: rowTop, width: tpW, height: mHy(m, 20.0)),
+            ctx: ctx, pal: pal, showFrame: false
+        )
+        rowTop = rowTop + mHy(m, 22.0)
+    }
+
+    canvas.drawLine(
+        x1: lowX0, y1: rowTop, x2: lowX1, y2: rowTop,
+        color: withAlpha(evaAmber(), 0.42),
+        width: mLine(m, 1.2),
+        cap: DashLineCap.butt
+    )
+
+    let cellN = 4
+    let cellW = span / toDouble(cellN)
+    let cellTop = rowTop + mHy(m, 8.0)
+
+    var seps = 1
+    while seps < cellN {
+        let sx = lowX0 + cellW * toDouble(seps)
+        canvas.drawLine(
+            x1: sx, y1: rowTop + mHy(m, 4.0), x2: sx, y2: stage.lowerRightSlot.rect.maxY,
+            color: withAlpha(evaAmber(), 0.18),
+            width: mLine(m, 1.0),
+            cap: DashLineCap.butt
+        )
+        seps += 1
+    }
+
+    let trip = formatSingleMetric(kind: MetricKind.tripDistance, ctx: ctx, pal: pal)
+    var rangeM = formatSingleMetric(kind: MetricKind.avgSpeed, ctx: ctx, pal: pal)
+    if s.vehicleRangeKm != nil {
+        rangeM = formatSingleMetric(kind: MetricKind.vehicleRange, ctx: ctx, pal: pal)
+    }
+    var fourth = formatSingleMetric(kind: MetricKind.maxSpeed, ctx: ctx, pal: pal)
+    if navMix > 0.5 && ctx.battery.percent != nil {
+        fourth = formatSingleMetric(kind: MetricKind.vehicleBattery, ctx: ctx, pal: pal)
+    }
+    let clock = formatSingleMetric(kind: MetricKind.clock, ctx: ctx, pal: pal)
+
+    drawEvaCell(canvas: canvas, m: m, pal: pal, cx: lowX0 + cellW * 0.5, topY: cellTop, label: "里程 DIST", value: trip.value, unit: trip.unit, color: trip.color)
+    drawEvaCell(canvas: canvas, m: m, pal: pal, cx: lowX0 + cellW * 1.5, topY: cellTop, label: rangeM.label, value: rangeM.value, unit: rangeM.unit, color: rangeM.color)
+    drawEvaCell(canvas: canvas, m: m, pal: pal, cx: lowX0 + cellW * 2.5, topY: cellTop, label: fourth.label, value: fourth.value, unit: fourth.unit, color: fourth.color)
+    drawEvaCell(canvas: canvas, m: m, pal: pal, cx: lowX0 + cellW * 3.5, topY: cellTop, label: clock.label, value: clock.value, unit: clock.unit, color: clock.color)
+
+    canvas.restore()
+
+    // 4. Bottom hazard hairline rides the panel edge, outside the keep-out clip for a full-bleed look.
+    canvas.fillRect(
+        rect: DashRect(x: 0.0, y: sp.height - mHy(m, 3.0), width: sp.width, height: mHy(m, 3.0)),
+        color: withAlpha(evaAmber(), 0.30)
+    )
+}
+
+private func drawEvaCell(
+    canvas: DashCanvas,
+    m: DashScaleMetrics,
+    pal: DashThemePalette,
+    cx: Double,
+    topY: Double,
+    label: String,
+    value: String,
+    unit: String,
+    color: DashColor
+) {
+    canvas.drawText(
+        text: label,
+        x: cx, y: topY,
+        size: mSp(m, 10.0),
+        weight: DashFontWeight.bold,
+        color: withAlpha(pal.textMuted, 0.92),
+        align: DashTextAlign.center
+    )
+    let line = strLen(unit) > 0 ? "\(value) \(unit)" : value
+    canvas.drawText(
+        text: line,
+        x: cx, y: topY + mHy(m, 22.0),
+        size: mSp(m, 18.0),
+        weight: DashFontWeight.heavy,
+        color: color,
+        align: DashTextAlign.center,
+        monoDigits: true
+    )
+}
+
+
+// MARK: - Custom Nitro Effect (`nitroEntry: drawEvaNitroEffect`)
+
+/// NERV AT Field takeover, drawn full-bleed over whatever the cockpit was showing.
+///
+/// Stage 1 (`strobeMix`): the live cockpit stays fully visible underneath — only a red alarm strobe,
+/// the edge hex locks and an "AT 力場 展開" caption fire, so the takeover does not pop in.
+/// Stage 2 (`shuttleMix` / `takeoverMix`): the void backdrop dissolves in while hex cells ignite outward
+/// from the screen centre, the field deploying like a barrier dropped around the rider.
+/// Stage 3 (steady): the lattice holds, and a sync-ratio readout spins up past 400% then settles.
+///
+/// Past `takeoverMix >= 0.645` the backdrop is 100% opaque, which is what `nitroOpaqueTakeover: true`
+/// promises the host so it can skip painting the base theme and save CPU.
+public func drawEvaNitroEffect(
+    canvas: DashCanvas,
+    ctx: NitroEffectContext
+) {
+    let fx = ctx.fx
+    if !isNitroOverlayFXVisible(fx) {
+        return
+    }
+
+    let sp = ctx.screen
+    let W = sp.width
+    let H = sp.height
+    if W < 64.0 || H < 64.0 {
+        return
+    }
+
+    let stMix = dClamp(fx.strobeMix, 0.0, 1.0)
+    let edMix = dClamp(fx.edgeSteadyMix, 0.0, 1.0)
+    let sMix = dClamp(fx.shuttleMix, 0.0, 1.0)
+    let tMix = dClamp(fx.takeoverMix, 0.0, 1.0)
+    let ign = dClamp(fx.ignitionFlash, 0.0, 1.0)
+    let intensity = dClamp(fx.smoothedIntensity, 0.5, 1.0)
+    let now = ctx.now
+    let el = fx.effectTime
+    let strobeHold = dClamp(ctx.s.nitro.strobeDelaySec, 0.0, 3.0)
+    let rawT = fx.didSnap ? 9.0 : dMax(0.0, el - strobeHold)
+
+    let unit = dMin(W, H)
+    let hexR = unit * 0.084
+    let amber = rgba(255.0, 132.0, 28.0)
+    let amberHot = rgba(255.0, 214.0, 140.0)
+    let blood = rgba(226.0, 38.0, 44.0)
+    let bone = rgba(255.0, 244.0, 240.0)
+
+    canvas.save()
+    canvas.clipRect(rect: DashRect(x: 0.0, y: 0.0, width: W, height: H))
+    // ChakraPetch carries the numerals and latin labels; it has no CJK glyphs, so the Chinese
+    // captions below flip back to the standard face for their two draw calls.
+    canvas.setFontDesign(design: DashFontDesign.mecha)
+
+    // 1. Abyssal backdrop. Reaches full opacity at tMix 0.64, matching the opaque-takeover contract.
+    let voidA = smoothstep(dClamp(tMix / 0.64, 0.0, 1.0))
+    if voidA > 0.004 {
+        canvas.fillRect(
+            rect: DashRect(x: 0.0, y: 0.0, width: W, height: H),
+            color: rgba(10.0, 3.0, 5.0, voidA)
+        )
+        let coreR = unit * (0.54 + 0.08 * dSin(now * 3.1))
+        canvas.drawRadialGlow(
+            cx: W * 0.5,
+            cy: H * 0.46,
+            radius: coreR,
+            innerColor: withAlpha(blood, 0.30 * voidA * intensity),
+            outerColor: rgba(0.0, 0.0, 0.0, 0.0)
+        )
+        canvas.fillLinearGradient(
+            rect: DashRect(x: 0.0, y: H * 0.74, width: W, height: H * 0.26),
+            x1: 0.0, y1: H * 0.74, x2: 0.0, y2: H,
+            colors: [withAlpha(blood, 0.0), withAlpha(blood, 0.20 * voidA)],
+            locations: [0.0, 1.0]
+        )
+    }
+
+    // 2. AT Field lattice. Cells ignite outward from the centre, then hold and breathe.
+    let fieldA = dMax(sMix, tMix)
+    if fieldA > 0.02 {
+        let stepX = hexR * 1.7320508
+        let stepY = hexR * 1.5
+        let cxp = W * 0.5
+        let cyp = H * 0.46
+        let maxD = evaSqrt(cxp * cxp + cyp * cyp)
+        let front = maxD * dClamp(sMix * 1.08, 0.0, 1.0)
+        let band = hexR * 2.4
+        let steady = smoothstep(dClamp((tMix - 0.30) / 0.55, 0.0, 1.0))
+        let breathe = 0.70 + 0.30 * dSin(now * 2.4)
+        let waveGain = dClamp(sMix * 1.5, 0.0, 1.0)
+        // The lattice is dense, so cells are batched into two alpha buckets and stroked twice
+        // instead of once per hex: a full-screen field still costs only two draw calls.
+        let hotPath = DashPath()
+        let dimPath = DashPath()
+        var hotN = 0
+        var dimN = 0
+        var rowY = -hexR
+        var rowIdx = 0
+        while rowY < H + hexR {
+            var colX = 0.0
+            if rowIdx % 2 != 0 {
+                colX = stepX * 0.5
+            }
+            while colX < W + stepX {
+                let dx = colX - cxp
+                let dy = rowY - cyp
+                let dist = evaSqrt(dx * dx + dy * dy)
+                let near = dClamp(1.0 - dAbs(dist - front) / band, 0.0, 1.0)
+                // Radial falloff keeps the core incandescent and lets the corners sink into the void,
+                // which is what makes it read as a barrier wrapped around the rider rather than wallpaper.
+                let radial = dClamp(1.0 - dist / maxD * 1.18, 0.14, 1.0)
+                let lit = dMax(near * waveGain, steady * breathe) * radial
+                if lit > 0.46 {
+                    hotPath.addPath(evaHexPath(colX, rowY, hexR * 0.88))
+                    hotN += 1
+                } else if lit > 0.10 {
+                    dimPath.addPath(evaHexPath(colX, rowY, hexR * 0.88))
+                    dimN += 1
+                }
+                colX += stepX
+            }
+            rowIdx += 1
+            rowY += stepY
+        }
+        if dimN > 0 {
+            canvas.strokePath(
+                path: dimPath,
+                color: withAlpha(amber, dClamp(0.26 * fieldA * intensity, 0.0, 1.0)),
+                lineWidth: dMax(1.0, unit * 0.0024),
+                cap: DashLineCap.round,
+                join: DashLineJoin.miter,
+                dash: nil
+            )
+        }
+        if hotN > 0 {
+            canvas.strokePath(
+                path: hotPath,
+                color: withAlpha(amberHot, dClamp(0.90 * fieldA * intensity, 0.0, 1.0)),
+                lineWidth: dMax(1.0, unit * 0.0030),
+                cap: DashLineCap.round,
+                join: DashLineJoin.miter,
+                dash: nil
+            )
+        }
+    }
+
+    // 2b. Core bloom re-lit above the lattice so the numeral sits in a pocket of light,
+    //     plus edge vignetting that pulls the corners back into the void.
+    if voidA > 0.004 {
+        canvas.drawRadialGlow(
+            cx: W * 0.5,
+            cy: H * 0.40,
+            radius: unit * 0.60,
+            innerColor: withAlpha(blood, 0.26 * voidA * intensity),
+            outerColor: rgba(0.0, 0.0, 0.0, 0.0)
+        )
+        let vig = 0.55 * voidA
+        canvas.fillLinearGradient(
+            rect: DashRect(x: 0.0, y: 0.0, width: W, height: H * 0.16),
+            x1: 0.0, y1: 0.0, x2: 0.0, y2: H * 0.16,
+            colors: [rgba(6.0, 2.0, 4.0, vig), rgba(6.0, 2.0, 4.0, 0.0)],
+            locations: [0.0, 1.0]
+        )
+        canvas.fillLinearGradient(
+            rect: DashRect(x: 0.0, y: H * 0.86, width: W, height: H * 0.14),
+            x1: 0.0, y1: H * 0.86, x2: 0.0, y2: H,
+            colors: [rgba(6.0, 2.0, 4.0, 0.0), rgba(6.0, 2.0, 4.0, vig)],
+            locations: [0.0, 1.0]
+        )
+    }
+
+    // 3. Standing AT Field rails on both bezels, locking in as the field deploys.
+    if edMix > 0.02 {
+        let railW = unit * 0.032
+        let railA = dClamp(0.78 * edMix * intensity, 0.0, 1.0)
+        canvas.fillLinearGradient(
+            rect: DashRect(x: 0.0, y: 0.0, width: railW, height: H),
+            x1: 0.0, y1: 0.0, x2: railW, y2: 0.0,
+            colors: [
+                withAlpha(amberHot, railA),
+                withAlpha(amber, railA * 0.46),
+                withAlpha(amber, 0.0)
+            ],
+            locations: [0.0, 0.34, 1.0]
+        )
+        canvas.fillLinearGradient(
+            rect: DashRect(x: W - railW, y: 0.0, width: railW, height: H),
+            x1: W, y1: 0.0, x2: W - railW, y2: 0.0,
+            colors: [
+                withAlpha(amberHot, railA),
+                withAlpha(amber, railA * 0.46),
+                withAlpha(amber, 0.0)
+            ],
+            locations: [0.0, 0.34, 1.0]
+        )
+        canvas.drawLine(
+            x1: railW * 0.34, y1: 0.0, x2: railW * 0.34, y2: H,
+            color: withAlpha(bone, 0.55 * railA),
+            width: dMax(1.0, unit * 0.0022),
+            cap: DashLineCap.butt
+        )
+        canvas.drawLine(
+            x1: W - railW * 0.34, y1: 0.0, x2: W - railW * 0.34, y2: H,
+            color: withAlpha(bone, 0.55 * railA),
+            width: dMax(1.0, unit * 0.0022),
+            cap: DashLineCap.butt
+        )
+    }
+
+    // 4. Sync-ratio breakout: the numeral spins up and overshoots 400%, then settles.
+    let readoutA = smoothstep(dClamp((tMix - 0.26) / 0.32, 0.0, 1.0))
+    if readoutA > 0.01 {
+        let ramp = smoothstep(dClamp(rawT / 0.85, 0.0, 1.0))
+        let syncVal = roundInt(400.0 * ramp)
+        let settle = dClamp((rawT - 0.85) / 0.40, 0.0, 1.0)
+        let jitter = (1.0 - settle) * unit * 0.006
+        // Shake stepped off the shuttle phase (~3.4 Hz) so 15 fps still resolves it; the old
+        // 47 / 39 rad/s pair landed barely two frames per cycle and read as random noise.
+        let wobble = ctx.fx.shuttlePhase * 6.283185307179586
+        let jx = jitter * dSin(wobble)
+        let jy = jitter * dSin(wobble + 1.9)
+        let bigSize = H * 0.300
+        let bigY = H * 0.374 + jy
+
+        canvas.drawText(
+            text: "NERV // AT FIELD DEPLOYED",
+            x: W * 0.5,
+            y: H * 0.168,
+            size: H * 0.036,
+            weight: DashFontWeight.bold,
+            color: withAlpha(amberHot, 0.78 * readoutA),
+            align: DashTextAlign.center
+        )
+
+        // Chromatic tear: a red ghost sits a hair to the right of the real numeral.
+        canvas.drawText(
+            text: "\(syncVal)%",
+            x: W * 0.5 + jx + bigSize * 0.028,
+            y: bigY,
+            size: bigSize,
+            weight: DashFontWeight.heavy,
+            color: withAlpha(blood, 0.44 * readoutA),
+            align: DashTextAlign.center,
+            monoDigits: true
+        )
+        canvas.drawText(
+            text: "\(syncVal)%",
+            x: W * 0.5 + jx,
+            y: bigY,
+            size: bigSize,
+            weight: DashFontWeight.heavy,
+            color: withAlpha(bone, 0.96 * readoutA),
+            align: DashTextAlign.center,
+            monoDigits: true,
+            glowColor: withAlpha(blood, 0.55 * readoutA)
+        )
+
+        canvas.setFontDesign(design: DashFontDesign.standard)
+        canvas.drawText(
+            text: "同步率 突破",
+            x: W * 0.5,
+            y: H * 0.648,
+            size: H * 0.046,
+            weight: DashFontWeight.heavy,
+            color: withAlpha(amberHot, 0.95 * readoutA),
+            align: DashTextAlign.center,
+            kern: 1.5
+        )
+        canvas.setFontDesign(design: DashFontDesign.mecha)
+    }
+
+    // 5. Bottom read-outs: live speed on the left, a 0..400 sync scale on the right.
+    let hudA = smoothstep(dClamp((tMix - 0.62) / 0.26, 0.0, 1.0))
+    if hudA > 0.01 {
+        canvas.fillLinearGradient(
+            rect: DashRect(x: 0.0, y: H * 0.55, width: W, height: H * 0.45),
+            x1: 0.0, y1: H * 0.55, x2: 0.0, y2: H,
+            colors: [rgba(0.0, 0.0, 0.0, 0.0), rgba(6.0, 2.0, 4.0, 0.78 * hudA)],
+            locations: [0.0, 1.0]
+        )
+        let spdText = "\(roundInt(ctx.s.speedKmh))"
+        canvas.drawText(
+            text: spdText,
+            x: W * 0.075,
+            y: H * 0.775,
+            size: H * 0.155,
+            weight: DashFontWeight.heavy,
+            color: withAlpha(bone, 0.94 * hudA),
+            align: DashTextAlign.left,
+            monoDigits: true,
+            glowColor: withAlpha(amber, 0.32 * hudA)
+        )
+        canvas.drawText(
+            text: "KM/H",
+            x: W * 0.075,
+            y: H * 0.905,
+            size: H * 0.034,
+            weight: DashFontWeight.bold,
+            color: withAlpha(amber, 0.80 * hudA),
+            align: DashTextAlign.left
+        )
+
+        let scaleX = W * 0.60
+        let scaleW = W * 0.325
+        let scaleY = H * 0.80
+        let tickA = 0.85 * hudA
+        canvas.drawLine(
+            x1: scaleX, y1: scaleY, x2: scaleX + scaleW, y2: scaleY,
+            color: withAlpha(amber, 0.42 * tickA),
+            width: dMax(1.0, unit * 0.0022),
+            cap: DashLineCap.butt
+        )
+        var tick = 0
+        while tick < 5 {
+            let tx = scaleX + scaleW * (toDouble(tick) / 4.0)
+            let th = (tick == 4) ? H * 0.042 : H * 0.026
+            canvas.drawLine(
+                x1: tx, y1: scaleY - th, x2: tx, y2: scaleY,
+                color: withAlpha(tick == 4 ? amberHot : amber, tickA),
+                width: dMax(1.0, unit * 0.0022),
+                cap: DashLineCap.butt
+            )
+            tick += 1
+        }
+        canvas.drawText(
+            text: "0",
+            x: scaleX, y: scaleY + H * 0.030,
+            size: H * 0.030, weight: DashFontWeight.bold,
+            color: withAlpha(amber, 0.72 * hudA), align: DashTextAlign.center
+        )
+        canvas.drawText(
+            text: "400",
+            x: scaleX + scaleW, y: scaleY + H * 0.030,
+            size: H * 0.030, weight: DashFontWeight.bold,
+            color: withAlpha(amberHot, 0.86 * hudA), align: DashTextAlign.center
+        )
+        // Needle pinned at the 400 stop: the field is already past its rated ceiling.
+        let needleA = 0.55 + 0.45 * dSin(now * 5.6)
+        canvas.drawLine(
+            x1: scaleX + scaleW, y1: scaleY - H * 0.058,
+            x2: scaleX + scaleW, y2: scaleY + H * 0.006,
+            color: withAlpha(blood, dClamp(needleA * hudA, 0.0, 1.0)),
+            width: dMax(2.0, unit * 0.0045),
+            cap: DashLineCap.round
+        )
+    }
+
+    // 6. Stage 1 alarm: a hazard placard drops in at the top of the screen and the cockpit keeps
+    //    running underneath. Captions live inside the placard so they never fight the speed readout.
+    if stMix > 0.02 {
+        // Alarm strobe now rides the engine's own phase (3.6 -> 4.8 Hz, stepped so it stays
+        // alias-free at both 15 and 30 fps) instead of a free-running sin(effectTime).
+        let beat = dClamp(dSin(ctx.fx.strobePhase * 6.283185307179586) * 0.5 + 0.5, 0.0, 1.0)
+        let strobe = 0.35 + 0.65 * beat
+        let fade = stMix * stMix
+        let bandH = H * 0.196
+        canvas.fillRect(
+            rect: DashRect(x: 0.0, y: 0.0, width: W, height: H),
+            color: rgba(170.0, 12.0, 18.0, 0.18 * stMix * strobe * intensity)
+        )
+        canvas.fillRect(
+            rect: DashRect(x: 0.0, y: 0.0, width: W, height: bandH),
+            color: rgba(8.0, 4.0, 6.0, 0.90 * fade)
+        )
+        evaHazardBand(
+            canvas: canvas, m: ctx.metrics,
+            x: 0.0, y: 0.0, w: W, h: bandH,
+            alpha: 0.58 * fade * strobe
+        )
+        canvas.setFontDesign(design: DashFontDesign.standard)
+        canvas.drawText(
+            text: "AT 力場 · 展開",
+            x: W * 0.5,
+            y: bandH * 0.78,
+            size: H * 0.054,
+            weight: DashFontWeight.heavy,
+            color: withAlpha(bone, 0.98 * fade * strobe),
+            align: DashTextAlign.center,
+            glowColor: withAlpha(rgba(8.0, 3.0, 5.0), 0.85 * fade)
+        )
+        canvas.setFontDesign(design: DashFontDesign.mecha)
+        canvas.drawText(
+            text: "SYNC RATIO OVERRIDE",
+            x: W * 0.5,
+            y: H * 0.962,
+            size: H * 0.026,
+            weight: DashFontWeight.bold,
+            color: withAlpha(amberHot, 0.86 * fade * strobe),
+            align: DashTextAlign.center
+        )
+    }
+
+    // 7. Ignition flash on entry: one hard white-orange blink, gone in a few frames.
+    if ign > 0.02 {
+        canvas.fillRect(
+            rect: DashRect(x: 0.0, y: 0.0, width: W, height: H),
+            color: rgba(255.0, 96.0, 68.0, dClamp(0.66 * ign, 0.0, 0.74))
+        )
+    }
+
+    canvas.restore()
+}

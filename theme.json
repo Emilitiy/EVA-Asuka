@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "eva_nerv_console",
+  "version": "1.1.6",
+  "minAppVersion": "1.7.0",
+  "name": "EVA 终端",
+  "shortTag": "NERV",
+  "subtitle": "蜂窝底纹 · 档位立绘 · G值曲线",
+  "description": "以 NERV 座舱界面为语言的无框仪表：全屏蜂窝底纹、45° 危险斜纹、琥珀单线描边与切角面板；电量走分段色块，档位收进六边形徽章并按档位切换立绘，中段是机体 G 值曲线、同步率与蓝绿负载条，驻车时整条危险带横贯全屏。",
+  "author": "Duang",
+  "authorUrl": "https://github.com/Emilitiy",
+  "license": "GPL-3.0-only",
+  "appearance": "dark",
+  "brands": [
+    "all"
+  ],
+  "screens": [
+    "all"
+  ],
+  "tags": [
+    "scifi",
+    "mechanical"
+  ],
+  "entryFile": "EvaNervConsole.swift",
+  "entry": "drawEvaConsoleTheme",
+  "nitroEntry": "drawEvaNitroEffect",
+  "preview": "preview.jpg",
+  "assets": [
+    "assets/evaconsole_02.png",
+    "assets/evaconsole_02_berserk.png",
+    "assets/evaconsole_asuka_casual.png",
+    "assets/evaconsole_asuka_coast.png",
+    "assets/evaconsole_asuka_combat.png",
+    "assets/evaconsole_asuka_school.png"
+  ],
+  "capabilities": {
+    "reactive": true,
+    "navigation": true,
+    "mapBackdrop": true,
+    "continuousDynamic": true,
+    "fullScreenMap": false,
+    "requiresNinebotBLE": true,
+    "usesGear": true,
+    "nitroOpaqueTakeover": true,
+    "customWallpaper": false
+  },
+  "mirrors": []
+}
