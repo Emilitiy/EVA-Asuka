@@ -32,6 +32,50 @@ import Foundation
 
 // MARK: - Gear Mood & Color Styling
 
+// Strictly dt-integrated continuous animation bus (NEVER multiply epoch clock `now` by variable frequency!)
+private final class KuromiAnimBus {
+    var lastStamp: Double = -1.0
+    var animTime: Double = 0.0
+    var heartTravel: Double = 148.0
+    var ginghamDrift: Double = 0.0
+    var earPhase: Double = 0.0
+    var tailPhase: Double = 0.0
+    var earTiltSmooth: Double = 0.0
+    var headTiltSmooth: Double = 0.0
+    var armLiftSmooth: Double = 0.0
+    init() {}
+}
+
+private let gKuromiBus = KuromiAnimBus()
+
+private func kmStepAnimBus(ctx: DashThemeContext, mood: KuromiResolvedMood) {
+    let now = ctx.now
+    let rawDt = gKuromiBus.lastStamp < 0.0 ? 0.0 : (now - gKuromiBus.lastStamp)
+    gKuromiBus.lastStamp = now
+
+    if ctx.fx.didSnap || rawDt <= 0.0 || rawDt > 1.0 {
+        gKuromiBus.earTiltSmooth = mood.active.earTiltDeg
+        gKuromiBus.headTiltSmooth = mood.active.headTiltDeg
+        gKuromiBus.armLiftSmooth = mood.active.armLiftDeg
+        return
+    }
+
+    let dt = dClamp(rawDt, 0.0, 0.10)
+    let sf = dClamp(ctx.fx.speedFrac, 0.0, 1.0)
+    let angry = mood.angryMix
+
+    gKuromiBus.animTime += dt
+    gKuromiBus.heartTravel += dt * (18.0 + 28.0 * sf + 24.0 * angry)
+    gKuromiBus.ginghamDrift += dt * (5.5 + 6.0 * sf)
+    gKuromiBus.earPhase += dt * (2.1 + 1.6 * sf + 2.8 * angry)
+    let wagFreq = dLerp(mood.active.wagSpeed, 2.8, angry)
+    gKuromiBus.tailPhase += dt * (wagFreq * 2.1)
+
+    gKuromiBus.earTiltSmooth = reactiveExpEase(gKuromiBus.earTiltSmooth, mood.active.earTiltDeg, dt, 0.20)
+    gKuromiBus.headTiltSmooth = reactiveExpEase(gKuromiBus.headTiltSmooth, mood.active.headTiltDeg, dt, 0.22)
+    gKuromiBus.armLiftSmooth = reactiveExpEase(gKuromiBus.armLiftSmooth, mood.active.armLiftDeg, dt, 0.20)
+}
+
 private struct KuromiMoodProfile {
     let key: String
     let badgeTitle: String
@@ -512,7 +556,7 @@ private func kmDrawWallpaperBackdrop(
     let H = ctx.screen.height
     let m = ctx.metrics
     let fullRect = DashRect(x: 0.0, y: 0.0, width: W, height: H)
-    let now = ctx.now
+    let t = gKuromiBus.animTime
     let angry = mood.angryMix
 
     if canvas.hasCustomWallpaper {
@@ -532,12 +576,12 @@ private func kmDrawWallpaperBackdrop(
             locations: [0.0, 0.54, 1.0]
         )
 
-        // 2. Soft diagonal candy-gingham pastel plaid ribbons (classic Sanrio sticker-book wallpaper!)
+        // 2. Soft diagonal candy-gingham pastel plaid ribbons (dt-integrated drift, zero jumps!)
         let stripeStep = mPx(m, 68.0)
         let stripeW = mLine(m, 16.0)
         let ginghamAlpha = (0.17 - 0.08 * angry)
         if ginghamAlpha > 0.02 {
-            let drift = dRem(now * 6.0, stripeStep)
+            let drift = dRem(gKuromiBus.ginghamDrift * mPx(m, 1.0), stripeStep)
             var sx = -H + drift
             while sx < W + H {
                 canvas.drawLine(
@@ -564,7 +608,7 @@ private func kmDrawWallpaperBackdrop(
 
         // 3. Soft cotton-candy cloud puffs along the lower wallpaper horizon
         let cloudBaseY = H - mPx(m, 26.0)
-        let cloudBob = dSin(kmPeriodicRad(now, 5.2)) * mPx(m, 3.0)
+        let cloudBob = dSin(kmPeriodicRad(t, 5.2)) * mPx(m, 3.0)
         let cloudAlpha = 0.42 * (1.0 - angry * 0.55)
         if cloudAlpha > 0.03 {
             let cloudCount = 9
@@ -593,16 +637,16 @@ private func kmDrawWallpaperBackdrop(
         laceIdx += 1
     }
 
-    // 5. Drifting Wallpaper Polka-Hearts, Mini Skulls, Sparkles (morphing into `💢` anger marks in Nitro!)
+    // 5. Drifting Wallpaper Polka-Hearts, Mini Skulls & Sparkles (strictly dt-integrated `heartTravel` — zero speed-change teleport!)
     let spanH = H + mPx(m, 56.0)
-    let travel = now * (16.0 + 36.0 * ctx.fx.speedFrac + 54.0 * angry)
+    let travel = gKuromiBus.heartTravel * mPx(m, 1.0)
     for i in 0..<14 {
         let seedX = hashUnit(i, 19)
         let seedY = hashUnit(i, 43)
         let rate = 0.68 + 0.64 * hashUnit(i, 71)
         let yProg = dRem(seedY * spanH + travel * rate, spanH)
         let py = H + mPx(m, 28.0) - yProg
-        let sway = dSin(now * (1.1 + 0.5 * rate) + seedX * 9.0) * mPx(m, 14.0)
+        let sway = dSin(t * (0.9 + 0.45 * rate) + seedX * 9.0) * mPx(m, 12.0)
         let px = mPx(m, 24.0) + seedX * (W - mPx(m, 48.0)) + sway
         let edgeFade = dClamp(py / mPx(m, 40.0), 0.0, 1.0) * dClamp((H + mPx(m, 16.0) - py) / mPx(m, 42.0), 0.0, 1.0)
         if edgeFade < 0.04 {
@@ -610,7 +654,7 @@ private func kmDrawWallpaperBackdrop(
         }
 
         if angry > 0.45 && (i % 3 == 0) {
-            let pop = 0.85 + 0.25 * dSin(now * 8.5 + toDouble(i))
+            let pop = 0.88 + 0.16 * dSin(t * 5.0 + toDouble(i))
             kmDrawAngerVein(
                 canvas: canvas,
                 cx: px,
@@ -641,7 +685,7 @@ private func kmDrawWallpaperBackdrop(
                 eyeColor: withAlpha(mood.ink, 0.32 * edgeFade)
             )
         } else {
-            let tw = 0.55 + 0.45 * dSin(now * 2.8 + toDouble(i) * 1.7)
+            let tw = 0.55 + 0.45 * dSin(t * 2.4 + toDouble(i) * 1.7)
             let kr = mPx(m, 5.5 + 4.0 * tw)
             kmDrawSparkle4(
                 canvas: canvas,
@@ -699,13 +743,13 @@ private func kmDrawWallpaperCompanions(
     let W = ctx.screen.width
     let H = ctx.screen.height
     let m = ctx.metrics
-    let now = ctx.now
+    let t = gKuromiBus.animTime
     let navMix = ctx.fx.navMix
     let angry = mood.angryMix
 
     // 1) Flying Chibi Baku sidekick bobbing gently beside Kuromi (glides above her in Nav mode so map never clips him!)
-    let bakuBob = dSin(kmPeriodicRad(now, 2.6)) * mPx(m, 6.5)
-    let bakuRot = dSin(kmPeriodicRad(now, 3.4)) * 6.0 + angry * dSin(now * 20.0) * 8.0
+    let bakuBob = dSin(kmPeriodicRad(t, 2.6)) * mPx(m, 6.5)
+    let bakuRot = dSin(kmPeriodicRad(t, 3.4)) * 5.5 + angry * dSin(t * 9.5) * 4.5
     let bakuOffX = dLerp(-mPx(m, 148.0), mPx(m, 54.0), navMix) * kuromiScale
     let bakuOffY = dLerp(-mPx(m, 88.0), -mPx(m, 158.0), navMix) * kuromiScale
     let bakuX = kuromiCx + bakuOffX
@@ -729,7 +773,7 @@ private func kmDrawWallpaperCompanions(
     // 2) Magical Pink Heart Wand & Strawberry Cupcake sticker decals (fade cleanly when Navigation opens)
     let stickerAlpha = (1.0 - navMix) * (1.0 - angry * 0.35)
     if stickerAlpha > 0.04 {
-        let wandBob = dSin(kmPeriodicRad(now + 0.9, 3.2)) * mPx(m, 5.0)
+        let wandBob = dSin(kmPeriodicRad(t + 0.9, 3.2)) * mPx(m, 5.0)
         let wandX = kuromiCx + mPx(m, 134.0) * kuromiScale
         let wandY = kuromiCy + mPx(m, 16.0) * kuromiScale + wandBob
         let wandSz = mPx(m, 66.0)
@@ -741,14 +785,14 @@ private func kmDrawWallpaperCompanions(
             height: wandSz,
             anchorX: 0.5,
             anchorY: 0.5,
-            rotationDeg: dSin(kmPeriodicRad(now, 4.0)) * 7.5,
+            rotationDeg: dSin(kmPeriodicRad(t, 4.0)) * 7.5,
             scaleX: 1.0,
             scaleY: 1.0,
             alpha: 0.92 * stickerAlpha,
             additive: false
         )
 
-        let cakeBob = dSin(kmPeriodicRad(now + 1.8, 3.8)) * mPx(m, 4.5)
+        let cakeBob = dSin(kmPeriodicRad(t + 1.8, 3.8)) * mPx(m, 4.5)
         let hasTopRightBox = ctx.screen.floatingAnchor == .topRight
         let cakeX = hasTopRightBox ? (W - mPx(m, 72.0)) : (W - mPx(m, 88.0))
         let cakeY = hasTopRightBox ? (H - mPx(m, 108.0) + cakeBob) : (mPx(m, 104.0) + cakeBob)
@@ -761,7 +805,7 @@ private func kmDrawWallpaperCompanions(
             height: cakeSz,
             anchorX: 0.5,
             anchorY: 0.5,
-            rotationDeg: -6.0 + dSin(kmPeriodicRad(now, 3.5)) * 5.0,
+            rotationDeg: -6.0 + dSin(kmPeriodicRad(t, 3.5)) * 5.0,
             scaleX: 1.0,
             scaleY: 1.0,
             alpha: 0.90 * stickerAlpha,
@@ -773,8 +817,8 @@ private func kmDrawWallpaperCompanions(
     let logoAlpha = dClamp(1.0 - navMix * 1.25, 0.0, 1.0)
     if logoAlpha > 0.03 {
         let hasTopRightBox = ctx.screen.floatingAnchor == .topRight
-        let angryBounce = angry * dAbs(dSin(now * 11.5)) * mPx(m, 6.0)
-        let logoW = mPx(m, hasTopRightBox ? 164.0 : 184.0) * (1.0 + 0.05 * angry)
+        let angryBounce = angry * (0.5 - 0.5 * dCos(t * 10.5)) * mPx(m, 5.0)
+        let logoW = mPx(m, hasTopRightBox ? 164.0 : 184.0) * (1.0 + 0.04 * angry)
         let logoH = logoW * (116.0 / 360.0)
         let logoX = hasTopRightBox ? (kuromiCx + mPx(m, 4.0)) : kuromiCx
         let logoY = kuromiCy + mPx(m, 146.0) * kuromiScale - angryBounce
@@ -786,7 +830,7 @@ private func kmDrawWallpaperCompanions(
             height: logoH,
             anchorX: 0.5,
             anchorY: 0.5,
-            rotationDeg: angry * dSin(now * 22.0) * 1.8,
+            rotationDeg: angry * dSin(t * 10.5) * 1.2,
             scaleX: 1.0,
             scaleY: 1.0,
             alpha: logoAlpha,
@@ -845,7 +889,7 @@ private func kmDrawLive2DCharacter(
     charScale: Double
 ) {
     let m = ctx.metrics
-    let now = ctx.now
+    let t = gKuromiBus.animTime
     let speedFrac = ctx.fx.speedFrac
     let angry = mood.angryMix
 
@@ -856,20 +900,21 @@ private func kmDrawLive2DCharacter(
     let faceW = 300.0 * sc
     let faceH = 280.0 * sc
 
-    // Smooth continuous Live2D breathing, speed wind, gear-shift hop & angry Nitro stomping!
-    let breath = dSin(kmPeriodicRad(now, 2.7))
-    let delayed = dSin(kmPeriodicRad(now - 0.38, 2.7))
-    let sway = dSin(kmPeriodicRad(now, 3.9))
+    // Smooth continuous Live2D breathing, speed wind, gear-shift hop & cushioned C-infinity angry Nitro bounce!
+    let breath = dSin(kmPeriodicRad(t, 2.8))
+    let delayed = dSin(kmPeriodicRad(t - 0.38, 2.8))
+    let sway = dSin(kmPeriodicRad(t, 4.2))
 
     let shiftHop = mood.isShifting
-        ? (-mPx(m, 16.0) * dSin(mood.shiftRaw * DASH_PI) * (1.0 - mood.shiftRaw * 0.25))
+        ? (-mPx(m, 15.0) * dSin(mood.shiftRaw * DASH_PI) * (1.0 - mood.shiftRaw * 0.25))
         : 0.0
     let shiftSquash = mood.isShifting
-        ? (0.055 * dSin(mood.shiftRaw * DASH_PI * 2.0) * (1.0 - mood.shiftRaw))
+        ? (0.048 * dSin(mood.shiftRaw * DASH_PI * 2.0) * (1.0 - mood.shiftRaw))
         : 0.0
 
-    let angryStomp = dAbs(dSin(now * 11.5)) * angry
-    let angryShiver = dSin(now * 28.0) * angry
+    // Cushioned C-infinity angry bounce (~1.7 Hz, zero high-frequency jitter!)
+    let angryStomp = (0.5 - 0.5 * dCos(t * 10.5)) * angry
+    let angryWiggle = dSin(t * 10.5) * angry
 
     // Soft glowing pastel aura behind Kuromi
     let haloR = mPx(m, 138.0 + 26.0 * angry) * charScale
@@ -913,17 +958,16 @@ private func kmDrawLive2DCharacter(
     let ayAnger = 195.0 / 496.0
 
     // Root body transform (anchored at waist)
-    let bodyCx = stageCx + angryShiver * mPx(m, 2.2) - ctx.fx.rollOffset * mPx(m, 4.0)
-    let bodyCy = stageCy + (ayWaist - 0.52) * rigH - breath * mPx(m, 2.0) + shiftHop - angryStomp * mPx(m, 9.0)
-    let bodySx = 1.0 - 0.012 * breath - shiftSquash + 0.025 * angryStomp
-    let bodySy = 1.0 + 0.016 * breath + shiftSquash - 0.020 * angryStomp
-    let bodyRot = sway * (1.1 + 1.4 * speedFrac) * (1.0 - 0.5 * angry) + angryShiver * 2.1 - ctx.fx.rollOffset * 2.2
+    let bodyCx = stageCx + angryWiggle * mPx(m, 1.6) - ctx.fx.rollOffset * mPx(m, 4.0)
+    let bodyCy = stageCy + (ayWaist - 0.52) * rigH - breath * mPx(m, 2.0) + shiftHop - angryStomp * mPx(m, 7.5)
+    let bodySx = 1.0 - 0.011 * breath - shiftSquash + 0.020 * angryStomp
+    let bodySy = 1.0 + 0.015 * breath + shiftSquash - 0.016 * angryStomp
+    let bodyRot = sway * (0.9 + 1.1 * speedFrac) * (1.0 - 0.5 * angry) + angryWiggle * 1.4 - ctx.fx.rollOffset * 2.0
 
-    // 1. Articulated Devil Tail (wags faster per gear mood & whips rapidly when angry!)
+    // 1. Articulated Devil Tail (strictly dt-integrated `tailPhase` — silky continuous wag across gear shifts!)
     let tailPt = kmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axTail, ayTail, rigW, rigH)
-    let wagFreq = dLerp(mood.active.wagSpeed, 4.8, angry)
-    let wagAmp = dLerp(mood.active.wagAmpDeg, 22.0, angry)
-    let tailRot = bodyRot + dSin(now * wagFreq * 2.4) * wagAmp
+    let wagAmp = dLerp(mood.active.wagAmpDeg, 18.0, angry)
+    let tailRot = bodyRot + dSin(gKuromiBus.tailPhase) * wagAmp
     let tailAlpha = dClamp(1.0 - angry * 1.45, 0.0, 1.0)
     if tailAlpha > 0.02 {
         canvas.drawImage(
@@ -963,9 +1007,9 @@ private func kmDrawLive2DCharacter(
     let armRPt = kmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axArmR, ayArm, rigW, rigH)
 
     if angry < 0.96 {
-        let waveWave = dSin(kmPeriodicRad(now, 1.9)) * (4.0 + 5.0 * speedFrac)
-        let shiftFlap = mood.isShifting ? (22.0 * dSin(mood.shiftRaw * DASH_PI)) : 0.0
-        let lift = mood.active.armLiftDeg + shiftFlap
+        let waveWave = dSin(kmPeriodicRad(t, 2.2)) * (3.2 + 3.5 * speedFrac)
+        let shiftFlap = mood.isShifting ? (18.0 * dSin(mood.shiftRaw * DASH_PI)) : 0.0
+        let lift = gKuromiBus.armLiftSmooth + shiftFlap
         let armAlpha = dClamp(1.0 - angry * 1.3, 0.0, 1.0)
         if armAlpha > 0.02 {
             canvas.drawImage(
@@ -1001,8 +1045,8 @@ private func kmDrawLive2DCharacter(
 
     if angry > 0.04 {
         let fistAlpha = dClamp(angry * 1.35, 0.0, 1.0)
-        let pumpL = dSin(now * 24.0) * 7.5 * angry
-        let pumpR = -dSin(now * 24.0 + 0.6) * 7.5 * angry
+        let pumpL = dSin(t * 11.5) * 5.2 * angry
+        let pumpR = -dSin(t * 11.5 + 0.4) * 5.2 * angry
         canvas.drawImage(
             name: "kuromi_fist_l",
             cx: armLPt.x,
@@ -1035,17 +1079,16 @@ private func kmDrawLive2DCharacter(
 
     // 4. Exact Neck Joint -> Head / Hood Kinematics (0.0px chin detachment!)
     let neckPt = kmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axNeck, ayNeck, rigW, rigH)
-    let calmHeadTilt = mood.active.headTiltDeg + delayed * 1.5 + sway * 1.1
-    let shiftHeadNod = mood.isShifting ? (-4.5 * dSin(mood.shiftRaw * DASH_PI)) : 0.0
-    let headRot = bodyRot + calmHeadTilt * (1.0 - angry) + shiftHeadNod + angryShiver * 2.4
+    let calmHeadTilt = gKuromiBus.headTiltSmooth + delayed * 1.3 + sway * 0.9
+    let shiftHeadNod = mood.isShifting ? (-4.0 * dSin(mood.shiftRaw * DASH_PI)) : 0.0
+    let headRot = bodyRot + calmHeadTilt * (1.0 - angry) + shiftHeadNod + angryWiggle * 1.6
 
-    // 5. Independent Left & Right Pointed Jester Ears (perk on gear shift, droop when sleepy, twitch when angry!)
+    // 5. Independent Left & Right Pointed Jester Ears (strictly dt-integrated `earPhase` — zero speed-change jitter!)
     let earLPt = kmChildJoint(neckPt.x, neckPt.y, axNeck, ayNeck, headRot, 1.0, 1.0, axEarL, ayEar, rigW, rigH)
     let earRPt = kmChildJoint(neckPt.x, neckPt.y, axNeck, ayNeck, headRot, 1.0, 1.0, axEarR, ayEar, rigW, rigH)
-    let earFlutter = dSin(now * (2.2 + 3.0 * speedFrac)) * (1.8 + 2.8 * speedFrac)
-    let shiftPerk = mood.isShifting ? (9.5 * dSin(mood.shiftRaw * DASH_PI)) : 0.0
-    let angryEarTwitch = angry * (4.5 + dSin(now * 29.0) * 5.2)
-    let earBase = mood.active.earTiltDeg * (1.0 - angry) + shiftPerk + angryEarTwitch
+    let earFlutter = dSin(gKuromiBus.earPhase) * (1.0 + 1.4 * speedFrac + 1.4 * angry)
+    let shiftPerk = mood.isShifting ? (7.5 * dSin(mood.shiftRaw * DASH_PI)) : 0.0
+    let earBase = gKuromiBus.earTiltSmooth * (1.0 - angry) + shiftPerk + angry * 3.2
 
     canvas.drawImage(
         name: "kuromi_ear_l",
@@ -1094,7 +1137,7 @@ private func kmDrawLive2DCharacter(
 
     // 7. Dynamic Gear-Driven Facial Expression + Synchronized Forehead Pink Skull!
     let facePt = kmChildJoint(neckPt.x, neckPt.y, axNeck, ayNeck, headRot, 1.0, 1.0, axFace, ayFace, rigW, rigH)
-    let faceSprite = kmSelectFaceSprite(mood: mood, now: now)
+    let faceSprite = kmSelectFaceSprite(mood: mood, now: t)
     canvas.drawImage(
         name: faceSprite,
         cx: facePt.x,
@@ -1113,7 +1156,7 @@ private func kmDrawLive2DCharacter(
     // 8. Candy-Striped Girly Ribbon Bow on Left Ear (fades cleanly during Angry Nitro to reveal pure angry hood!)
     if angry < 0.95 {
         let bowPt = kmChildJoint(neckPt.x, neckPt.y, axNeck, ayNeck, headRot, 1.0, 1.0, axBow, ayBow, rigW, rigH)
-        let bowFlutter = dSin(kmPeriodicRad(now, 2.2)) * 2.6 + shiftPerk * 0.5
+        let bowFlutter = dSin(kmPeriodicRad(t, 2.5)) * 2.0 + shiftPerk * 0.4
         canvas.drawImage(
             name: "kuromi_bow",
             cx: bowPt.x,
@@ -1133,7 +1176,7 @@ private func kmDrawLive2DCharacter(
     // 9. Pulsing White Comic Anger Vein Mark (`💢`) on Kuromi's Hood during Nitro!
     if angry > 0.05 {
         let angerPt = kmChildJoint(neckPt.x, neckPt.y, axNeck, ayNeck, headRot, 1.0, 1.0, axAnger, ayAnger, rigW, rigH)
-        let throb = 0.92 + 0.24 * dAbs(dSin(now * 10.5))
+        let throb = 0.94 + 0.16 * (0.5 + 0.5 * dSin(t * 7.5))
         let markSz = 82.0 * sc * throb
         canvas.drawImage(
             name: "kuromi_anger_mark",
@@ -1143,7 +1186,7 @@ private func kmDrawLive2DCharacter(
             height: markSz,
             anchorX: 0.5,
             anchorY: 0.5,
-            rotationDeg: headRot + dSin(now * 18.0) * 5.0,
+            rotationDeg: headRot + dSin(t * 7.5) * 3.0,
             scaleX: 1.0,
             scaleY: 1.0,
             alpha: dClamp(angry * 1.3, 0.0, 1.0),
@@ -1154,7 +1197,7 @@ private func kmDrawLive2DCharacter(
     // 10. Cute Sleepy Floating `z Z ♡` Bubbles when in Sleepy `P/A` mood!
     if mood.active.key == "A" && angry < 0.2 && !mood.isShifting {
         for b in 0..<3 {
-            let cyc = dRem(now * 0.55 + toDouble(b) * 0.33, 1.0)
+            let cyc = dRem(t * 0.45 + toDouble(b) * 0.33, 1.0)
             let bx = neckPt.x + mPx(m, 52.0 + 26.0 * cyc) * charScale + dSin(cyc * 5.0) * mPx(m, 5.0)
             let by = neckPt.y - mPx(m, 56.0 + 54.0 * cyc) * charScale
             let ba = dSin(cyc * DASH_PI) * 0.85
@@ -1649,6 +1692,7 @@ public func drawKuromiTheme(
     let H = ctx.screen.height
     let m = ctx.metrics
     let mood = kmResolveMood(ctx: ctx)
+    kmStepAnimBus(ctx: ctx, mood: mood)
     let pal = kmMakeThemePalette(mood)
     let navMix = dClamp(ctx.fx.navMix, 0.0, 1.0)
     let hasTopRightKeepout = ctx.screen.floatingAnchor == .topRight
@@ -1814,7 +1858,7 @@ public func drawKuromiNitro(
     }
 
     let t = ctx.fx.effectTime
-    let pulse = 0.5 + 0.5 * dSin(t * 14.0)
+    let pulse = 0.5 + 0.5 * dSin(t * 6.0)
     let hotRose = rgba(238.0, 52.0, 108.0)
     let candyPink = rgba(255.0, 128.0, 168.0)
     let ink = rgba(36.0, 24.0, 38.0)
@@ -1832,7 +1876,7 @@ public func drawKuromiNitro(
     }
 
     // 2. 4-Edge Pulsing Angry Strawberry Aura Frame (keeps Kuromi's angry face & speed digits 100% unobstructed!)
-    let edgeA = mix * (0.24 + 0.16 * pulse)
+    let edgeA = mix * (0.24 + 0.14 * pulse)
     let bandW = mPx(m, 66.0)
     let bandH = mPx(m, 46.0)
     canvas.fillLinearGradient(
@@ -1856,18 +1900,18 @@ public func drawKuromiNitro(
         colors: [withAlpha(hotRose, edgeA * 0.85), withAlpha(hotRose, 0.0)]
     )
 
-    // 3. Cute Manga / Comic Radial Speed-Burst Spikes shooting inward along outer border!
+    // 3. Cute Manga / Comic Radial Speed-Burst Spikes shooting inward along outer border (smooth breathing, zero flicker!)
     let cx = W * 0.50
     let cy = H * 0.50
     let spikeCount = 28
     for i in 0..<spikeCount {
         let baseAng = (toDouble(i) / toDouble(spikeCount)) * DASH_PI * 2.0
-        let jitter = dSin(t * 16.0 + toDouble(i) * 2.3) * 0.025
+        let jitter = dSin(t * 4.5 + toDouble(i) * 2.3) * 0.012
         let ang = baseAng + jitter
         let ca = dCos(ang)
         let sa = dSin(ang)
         let outerR = dMax(W, H) * 0.76
-        let innerR = mPx(m, 236.0 + 34.0 * hashUnit(i, 53) - 18.0 * dSin(t * 19.0 + toDouble(i)))
+        let innerR = mPx(m, 238.0 + 32.0 * hashUnit(i, 53) - 14.0 * dSin(t * 5.5 + toDouble(i)))
         let halfSpread = 0.024 + 0.012 * hashUnit(i, 79)
         let p = DashPath()
         p.moveTo(cx + dCos(ang - halfSpread) * outerR, cy + dSin(ang - halfSpread) * outerR)
@@ -1875,27 +1919,27 @@ public func drawKuromiNitro(
         p.lineTo(cx + dCos(ang + halfSpread) * outerR, cy + dSin(ang + halfSpread) * outerR)
         p.close()
         let col = (i % 2 == 0) ? white : candyPink
-        let a = mix * (0.18 + 0.14 * dSin(t * 15.0 + toDouble(i) * 1.9))
+        let a = mix * (0.18 + 0.12 * dSin(t * 5.0 + toDouble(i) * 1.9))
         if a > 0.02 {
             canvas.fillPath(path: p, color: withAlpha(col, a))
         }
     }
 
-    // 4. Bouncing Comic Anger Symbols (`💢`) & Cute Tantrum Steam Puffs around the perimeter!
+    // 4. Gently Bouncing Comic Anger Symbols (`💢`) & Hearts around the perimeter!
     for k in 0..<6 {
-        let ang = toDouble(k) * (DASH_PI / 3.0) + 0.35 + dSin(t * 2.2 + toDouble(k)) * 0.10
+        let ang = toDouble(k) * (DASH_PI / 3.0) + 0.35 + dSin(t * 1.8 + toDouble(k)) * 0.08
         let rx = W * 0.41
         let ry = H * 0.38
         let px = cx + dCos(ang) * rx
         let py = cy + dSin(ang) * ry
-        let pop = 0.82 + 0.28 * dAbs(dSin(t * 10.0 + toDouble(k) * 1.3))
+        let pop = 0.88 + 0.18 * (0.5 + 0.5 * dSin(t * 6.0 + toDouble(k) * 1.3))
         if k % 2 == 0 {
             kmDrawAngerVein(
                 canvas: canvas,
                 cx: px,
                 cy: py,
                 radius: mPx(m, 16.5 * pop),
-                rotDeg: 18.0 + toDouble(k * 22) + dSin(t * 18.0) * 6.0,
+                rotDeg: 18.0 + toDouble(k * 22) + dSin(t * 6.0) * 4.0,
                 color: withAlpha(white, 0.92 * mix),
                 outline: withAlpha(ink, 0.55 * mix),
                 lineWidth: mLine(m, 3.2)
