@@ -776,8 +776,8 @@ private func kmDrawWallpaperCompanions(
         let angryBounce = angry * dAbs(dSin(now * 11.5)) * mPx(m, 6.0)
         let logoW = mPx(m, hasTopRightBox ? 164.0 : 184.0) * (1.0 + 0.05 * angry)
         let logoH = logoW * (116.0 / 360.0)
-        let logoX = hasTopRightBox ? (kuromiCx + mPx(m, 8.0)) : kuromiCx
-        let logoY = kuromiCy + mPx(m, 166.0) * kuromiScale - angryBounce
+        let logoX = hasTopRightBox ? (kuromiCx + mPx(m, 4.0)) : kuromiCx
+        let logoY = kuromiCy + mPx(m, 146.0) * kuromiScale - angryBounce
         canvas.drawImage(
             name: "kuromi_logo",
             cx: logoX,
@@ -881,9 +881,9 @@ private func kmDrawLive2DCharacter(
         outerColor: rgba(255.0, 255.0, 255.0, 0.0)
     )
 
-    // Soft oval plush ground shadow beneath her feet
-    let shadowY = stageCy + rigH * 0.31
-    let shadowRx = rigW * (0.28 - 0.03 * angryStomp)
+    // Soft oval plush ground shadow beneath her petite bunny feet
+    let shadowY = stageCy + rigH * 0.255
+    let shadowRx = rigW * (0.21 - 0.025 * angryStomp)
     canvas.drawRadialGlow(
         cx: stageCx,
         cy: shadowY,
@@ -894,9 +894,9 @@ private func kmDrawLive2DCharacter(
 
     // Normalized joint pivots matching `build_kuromi_assets.py`
     let axWaist = 0.50
-    let ayWaist = 409.5 / 496.0
-    let axTail = 173.5 / 440.0
-    let ayTail = 415.5 / 496.0
+    let ayWaist = 397.5 / 496.0
+    let axTail = 172.0 / 440.0
+    let ayTail = 397.5 / 496.0
     let axArmL = 158.5 / 440.0
     let axArmR = 281.5 / 440.0
     let ayArm = 345.0 / 496.0
@@ -1656,12 +1656,12 @@ public func drawKuromiTheme(
 
     // Compute responsive Live2D Kuromi stage coordinates (Cruise Showcase <-> Navigation Companion)
     let cruiseKuromiCx = hasTopRightKeepout ? (W * 0.52) : (hasTopLeftKeepout ? (W * 0.48) : (W * 0.615))
-    let cruiseKuromiCy = H * 0.462
-    let cruiseScale = m.isCompactScreen ? 0.90 : 0.98
+    let cruiseKuromiCy = H * 0.482
+    let cruiseScale = m.isCompactScreen ? 0.94 : 1.03
 
     let navKuromiCx = hasTopLeftKeepout ? (W * 0.42) : (hasTopRightKeepout ? (W * 0.625) : (W * 0.66))
-    let navKuromiCy = hasTopRightKeepout ? (H * 0.615) : (H * 0.52)
-    let navScale = hasTopRightKeepout ? 0.66 : 0.78
+    let navKuromiCy = hasTopRightKeepout ? (H * 0.625) : (H * 0.535)
+    let navScale = hasTopRightKeepout ? 0.70 : 0.82
 
     let kuromiCx = dLerp(cruiseKuromiCx, navKuromiCx, navMix)
     let kuromiCy = dLerp(cruiseKuromiCy, navKuromiCy, navMix)
