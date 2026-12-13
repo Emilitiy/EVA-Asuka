@@ -192,6 +192,37 @@ private final class EvaDataHold {
 
 private let evaDataHold = EvaDataHold()
 
+/// One-shot AT-field sweep across the speed readout, fired whenever the plate changes pilot.
+/// Without it the portrait and the digits are two unrelated layers stacked on each other: the figure
+/// swaps with a cross-fade and the speed number just keeps ticking, so nothing connects them.
+/// `phase` runs 0 → 1 over 0.42 s; `armed` re-latches once the swap settles so each shift fires once.
+private final class EvaSpeedSweep {
+    var phase: Double = 1.0
+    var armed: Bool = true
+    var lastPresence: Double = 0.0
+}
+
+private let evaSpeedSweep = EvaSpeedSweep()
+
+/// Two triggers, because the pilot appears for two different reasons: a gear shift swaps portraits
+/// while she is already on screen, and coming to a stop brings her in from nothing. Both should drag
+/// the speed readout along, so the sweep fires on either edge and re-arms once the plate is static.
+private func evaSpeedSweepTick(dt: Double, swapProgress: Double, presence: Double) {
+    let st = evaSpeedSweep
+    let entering = presence > 0.02 && st.lastPresence <= 0.02
+    let swapping = swapProgress < 0.999
+    if swapping || entering {
+        if st.armed {
+            st.phase = 0.0
+            st.armed = false
+        }
+    } else {
+        st.armed = true
+    }
+    st.lastPresence = presence
+    st.phase = dClamp(st.phase + dClamp(dt, 0.0, 0.12) / 0.42, 0.0, 1.0)
+}
+
 private func evaClockTick(dt: Double) {
     evaClock.seconds = dRem(evaClock.seconds + dClamp(dt, 0.0, 0.12), 3600.0)
 }
@@ -206,19 +237,35 @@ private func evaClockNow() -> Double {
 /// deployed stand kills vehicle power and the link drops a moment later, so requiring `bleConnected`
 /// would suppress the banner at the exact moment it should appear. The speed gate is 2.5 km/h instead
 /// of 0.5 to ride out the idle drift (0.5-1.5 km/h) these controllers report at a standstill.
+/// Second path covers controllers that never report the lock bit: 0 km/h with zero current draw.
 private func evaParkRequest(_ s: TelemetrySnapshot) -> Bool {
-    return s.vehicleMainPowerOn == false && s.speedKmh < 2.5
+    // Reported power-off: the controller advertises the lock bit, so this is the reliable signature.
+    if s.vehicleMainPowerOn == false && s.speedKmh < 2.5 {
+        return true
+    }
+    // Silent power-off: some controllers never expose 0x01:0xB2 and leave the flag nil, so a reported
+    // shut-down never arrives. A dead stop drawing nothing is the same state seen from outside. Note
+    // this deliberately overlaps "idling at a red light" — the latch in `evaParkDeploy` throws the
+    // request away on the same frame while `vehicleMainPowerOn` is still true, so only a bike that is
+    // both stopped and not reporting power keeps the banner.
+    var hasWatts = false
+    var watts = 0.0
+    if let live = s.vehiclePowerWatts {
+        watts = live
+        hasWatts = true
+    }
+    return s.speedKmh < 0.5 && hasWatts && dAbs(watts) < 5.0
 }
 
 /// Second standstill signature: H-style parking. The controller stays powered but holds the wheel
-/// still while drawing a small trickle (30-100 W) for itself; a rolling bike cannot sustain that
+/// still while drawing a steady trickle (30-150 W) for itself; a rolling bike cannot sustain that
 /// for three seconds, and a sleeping bike reports nothing at all. Driven by the local second counter,
 /// since FluxVM offers no wall clock.
 private func evaParkTrickle(_ s: TelemetrySnapshot, now: Double) -> Bool {
     let tl = evaParkTimeline
     var watts = -1.0
     if let live = s.vehiclePowerWatts { watts = live }
-    let candidate = s.speedKmh <= 0.5 && watts > 30.0 && watts < 100.0
+    let candidate = s.speedKmh < 1.0 && watts >= 30.0 && watts <= 150.0
     if !candidate {
         tl.trickleSince = -1.0
         return false
@@ -374,41 +421,76 @@ private func drawEvaBackdrop(canvas: DashCanvas, ctx: DashThemeContext) {
     let dx = r * 1.7320508
     let dy = r * 1.5
     let lineW = mLine(m, 1.0)
+    // Cell corner offsets, precomputed once. A flat-top hexagon is always built from the same six
+    // angles (-30/30/90/150/210/270 degrees), so the lattice needs no trigonometry at all: about
+    // 1200 sin/cos calls per frame came out of here.
+    let hx = r * 0.8660254
+    let hy = r * 0.5
     // Shift wave: on a gear change a ring of lit cells sweeps outward from the plate centre, so the
-    // entire panel reacts instead of only the badge. The distance work is skipped when idle.
-    let waveCx = sp.width * 0.5
-    let waveCy = sp.height * 0.5
-    let waveMax = evaSqrt(waveCx * waveCx + waveCy * waveCy)
-    let waveFront = (1.0 - pulse) * waveMax * 1.12
-    let waveBand = r * 1.9
-    var row = 0
-    var cy = -r * 0.6
-    while cy < sp.height + r {
-        var cx = -r
-        if row % 2 == 1 {
-            cx = cx + dx * 0.5
-        }
-        while cx < sp.width + dx {
-            var cellAlpha = 0.075
-            if pulse > 0.02 {
+    // entire panel reacts instead of only the badge. Only that sub-second window needs per-cell
+    // shading. The rest of the time every cell shares one alpha, so the whole lattice is emitted as
+    // a single path and stroked once instead of ~100 separate strokes per frame.
+    if pulse > 0.02 {
+        let waveCx = sp.width * 0.5
+        let waveCy = sp.height * 0.5
+        let waveMax = evaSqrt(waveCx * waveCx + waveCy * waveCy)
+        let waveFront = (1.0 - pulse) * waveMax * 1.12
+        let waveBand = r * 1.9
+        var row = 0
+        var cy = -r * 0.6
+        while cy < sp.height + r {
+            var cx = -r
+            if row % 2 == 1 {
+                cx = cx + dx * 0.5
+            }
+            while cx < sp.width + dx {
                 let ex = cx - waveCx
                 let ey = cy - waveCy
                 let dist = evaSqrt(ex * ex + ey * ey)
                 let near = dClamp(1.0 - dAbs(dist - waveFront) / waveBand, 0.0, 1.0)
-                cellAlpha = cellAlpha + near * 0.85 * pulse
+                canvas.strokePath(
+                    path: evaHexPath(cx, cy, r),
+                    color: rgba(232.0, 137.0, 42.0, 0.075 + near * 0.85 * pulse),
+                    lineWidth: lineW,
+                    cap: DashLineCap.butt,
+                    join: DashLineJoin.miter,
+                    dash: nil
+                )
+                cx = cx + dx
             }
-            canvas.strokePath(
-                path: evaHexPath(cx, cy, r),
-                color: rgba(232.0, 137.0, 42.0, cellAlpha),
-                lineWidth: lineW,
-                cap: DashLineCap.butt,
-                join: DashLineJoin.miter,
-                dash: nil
-            )
-            cx = cx + dx
+            row = row + 1
+            cy = cy + dy
         }
-        row = row + 1
-        cy = cy + dy
+    } else {
+        let mesh = DashPath()
+        var row = 0
+        var cy = -r * 0.6
+        while cy < sp.height + r {
+            var cx = -r
+            if row % 2 == 1 {
+                cx = cx + dx * 0.5
+            }
+            while cx < sp.width + dx {
+                mesh.moveTo(cx + hx, cy - hy)
+                mesh.lineTo(cx + hx, cy + hy)
+                mesh.lineTo(cx, cy + r)
+                mesh.lineTo(cx - hx, cy + hy)
+                mesh.lineTo(cx - hx, cy - hy)
+                mesh.lineTo(cx, cy - r)
+                mesh.close()
+                cx = cx + dx
+            }
+            row = row + 1
+            cy = cy + dy
+        }
+        canvas.strokePath(
+            path: mesh,
+            color: rgba(232.0, 137.0, 42.0, 0.075),
+            lineWidth: lineW,
+            cap: DashLineCap.butt,
+            join: DashLineJoin.miter,
+            dash: nil
+        )
     }
 
     // Horizontal scan band on the same pulse: sweeps top to bottom while the ring expands.
@@ -631,10 +713,30 @@ private func drawEvaSpeed(
     cy: Double,
     size: Double,
     ghost: Bool,
-    alpha: Double
+    alpha: Double,
+    sweep: Double
 ) {
     let s = ctx.s
+    let m = ctx.metrics
     let speedText = "\(iMax(0, roundInt(s.speedKmh)))"
+
+    // AT-field interference, not a scan line: on a pilot change the speed block opens three
+    // staggered hexagonal field rings outward from the digits, and the readout drops signal twice
+    // on the wavefronts before reconnecting. The hexagon is the AT field's own motif and a
+    // square-wave dropout is how an EVA terminal loses sync - a travelling light bar was just a bar.
+    let sweepA = dClamp(1.0 - sweep, 0.0, 1.0)
+    let textW = toDouble(strLen(speedText)) * size * 0.62
+
+    // Square-wave gate over the first two thirds: the digits cut out and snap back, they do not dim.
+    var dropping = false
+    if sweep > 0.04 && sweep < 0.72 {
+        let sq = dRem(sweep * 11.0, 2.0)
+        if sq > 1.0 {
+            dropping = true
+        }
+    }
+    let jitter = dSin(sweep * 31.0) * 1.8 * sweepA
+    let digCx = cx + jitter
 
     // Mecha readout: Chakra Petch (DashFontDesign.mecha) with a slight forward lean reads as
     // a cockpit instrument panel instead of a rounded system font.
@@ -643,7 +745,7 @@ private func drawEvaSpeed(
     if ghost {
         canvas.drawText(
             text: speedText,
-            x: cx - mPx(ctx.metrics, 7.0), y: cy - mPx(ctx.metrics, 7.0),
+            x: digCx - mPx(m, 7.0), y: cy - mPx(m, 7.0),
             size: size * 1.02,
             weight: DashFontWeight.heavy,
             color: rgba(244.0, 237.0, 228.0, 0.045 * alpha),
@@ -654,12 +756,28 @@ private func drawEvaSpeed(
         )
     }
 
+    // Amber after-image, pushed right of the live glyphs so the readout looks like it is being
+    // re-written rather than merely lit up.
+    if sweepA > 0.02 {
+        canvas.drawText(
+            text: speedText,
+            x: digCx + 3.6 * sweepA, y: cy,
+            size: size,
+            weight: DashFontWeight.heavy,
+            color: rgba(242.0, 185.0, 48.0, 0.30 * sweepA * alpha),
+            align: DashTextAlign.center,
+            monoDigits: true,
+            skew: 0.055,
+            kern: -1.0
+        )
+    }
+
     canvas.drawText(
         text: speedText,
-        x: cx, y: cy,
+        x: digCx, y: cy,
         size: size,
         weight: DashFontWeight.heavy,
-        color: rgba(244.0, 237.0, 228.0, alpha),
+        color: dropping ? rgba(242.0, 185.0, 48.0, alpha * 0.70) : rgba(244.0, 237.0, 228.0, alpha),
         align: DashTextAlign.center,
         monoDigits: true,
         glowColor: rgba(232.0, 137.0, 42.0, 0.16 * alpha),
@@ -674,10 +792,49 @@ private func drawEvaSpeed(
         x: cx, y: cy + size * 0.44,
         size: mSp(ctx.metrics, 11.0),
         weight: DashFontWeight.bold,
-        color: withAlpha(evaAmber(), 0.88 * alpha),
+        color: withAlpha(evaAmber(), 0.88 * alpha * (1.0 - 0.45 * sweepA)),
         align: DashTextAlign.center,
         kern: 1.2
     )
+
+    // AT-field rings: three hexagons open outward from the digits, each lagging the one before and
+    // fading as it grows. They share the readout's centre, so the field reads as projected onto the
+    // speed block instead of washing over the whole panel.
+    if sweepA > 0.02 {
+        for k in 0..<3 {
+            let lag = toDouble(k) * 0.18
+            let raw = dClamp((sweep - lag) / 0.68, 0.0, 1.0)
+            if raw > 0.02 && raw < 0.985 {
+                canvas.strokePath(
+                    path: evaHexPath(cx, cy, size * (0.26 + 0.40 * raw)),
+                    color: rgba(242.0, 185.0, 48.0, 0.88 * (1.0 - raw) * alpha),
+                    lineWidth: mLine(m, 2.0),
+                    cap: DashLineCap.butt,
+                    join: DashLineJoin.miter,
+                    dash: nil
+                )
+            }
+        }
+    }
+
+    // Terminal corner marks: they snap in while the field is open and frame the value the way a
+    // MAGI window brackets a channel it is recomputing.
+    if sweepA > 0.02 {
+        let bx = textW * 0.5 + mWx(m, 10.0)
+        let byT = cy - size * 0.40
+        let byB = cy + size * 0.27
+        let arm = mWx(m, 13.0)
+        let cA = rgba(242.0, 185.0, 48.0, 0.95 * sweepA * alpha)
+        let lw = mPx(m, 2.0)
+        canvas.drawLine(x1: cx - bx, y1: byT, x2: cx - bx + arm, y2: byT, color: cA, width: lw, cap: DashLineCap.butt)
+        canvas.drawLine(x1: cx - bx, y1: byT, x2: cx - bx, y2: byT + arm, color: cA, width: lw, cap: DashLineCap.butt)
+        canvas.drawLine(x1: cx + bx, y1: byT, x2: cx + bx - arm, y2: byT, color: cA, width: lw, cap: DashLineCap.butt)
+        canvas.drawLine(x1: cx + bx, y1: byT, x2: cx + bx, y2: byT + arm, color: cA, width: lw, cap: DashLineCap.butt)
+        canvas.drawLine(x1: cx - bx, y1: byB, x2: cx - bx + arm, y2: byB, color: cA, width: lw, cap: DashLineCap.butt)
+        canvas.drawLine(x1: cx - bx, y1: byB, x2: cx - bx, y2: byB - arm, color: cA, width: lw, cap: DashLineCap.butt)
+        canvas.drawLine(x1: cx + bx, y1: byB, x2: cx + bx - arm, y2: byB, color: cA, width: lw, cap: DashLineCap.butt)
+        canvas.drawLine(x1: cx + bx, y1: byB, x2: cx + bx, y2: byB - arm, color: cA, width: lw, cap: DashLineCap.butt)
+    }
 }
 
 private func drawEvaOutput(
@@ -851,6 +1008,10 @@ private func evaFigurePrevious() -> String {
 
 private func evaFigureSwap() -> Double {
     return dClamp(evaFigureTimeline.swapElapsed / 0.18, 0.0, 1.0)
+}
+
+private func evaFigurePresence() -> Double {
+    return evaFigureTimeline.presence
 }
 
 /// Portraits ship at their own aspect ratio: forcing a wide mech into the bust shot's 2:3 slot used
@@ -1337,8 +1498,9 @@ public func drawEvaConsoleTheme(
     //
     // Trigger source: `evaParkLocked` (lock bit of DIS 0x01:0xB2 + speed 0). The BLE profile has no
     // kickstand field, so a deployed stand is only visible through the lock it causes.
-    // Two standstill signatures share one banner: power cut with the wheel stopped, or a steady
-    // 10-150 W trickle with the wheel stopped for two seconds (the H-gear case).
+    // Two standstill signatures share one banner: power cut with the wheel stopped (reported lock bit,
+    // or a dead stop drawing nothing at all), or a steady 30-150 W trickle with the wheel stopped for
+    // three seconds (the H-gear case).
     let tricklePark = evaParkTrickle(s, now: evaClockNow())
     let parkRequested = evaParkRequest(s) || tricklePark
     let parkShow = evaParkDeploy(
@@ -1415,11 +1577,15 @@ public func drawEvaConsoleTheme(
     let heightPt = dClamp(hero.height * 0.56, 92.0, 190.0) * (strLen(speedText) >= 3 ? 1.0 : 1.10)
     let speedSz = dMin(dMin(mSp(m, heightPt), fitPt), hero.height * 0.58)
     let speedCy = hero.midY + mHy(m, 6.0)
+    // Fire the AT-field sweep off the portrait's own cross-fade clock so a gear shift animates the
+    // pilot and the digits as one gesture.
+    evaSpeedSweepTick(dt: ctx.fx.dt, swapProgress: evaFigureSwap(), presence: evaFigurePresence())
     drawEvaSpeed(
         canvas: canvas, ctx: ctx, pal: pal,
         cx: speedCx, cy: speedCy, size: speedSz,
         ghost: !m.isCompactScreen,
-        alpha: 1.0 - parkMix
+        alpha: 1.0 - parkMix,
+        sweep: evaSpeedSweep.phase
     )
 
     // 3d. Status tag above the digits: READY / PARK.
