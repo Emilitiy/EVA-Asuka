@@ -168,6 +168,7 @@ private final class EvaParkTimeline {
     var elapsed: Double = 0.0    // seconds since the banner started deploying
     var latched: Bool = false    // park request held across the BLE drop that follows a stand-down
     var trickleSince: Double = -1.0  // clock time when the 10-150 W trickle began, -1 = not in it
+    var trickleHeld: Bool = false    // the three-second window already passed; no re-arming until the wheel turns
 }
 
 private let evaParkTimeline = EvaParkTimeline()
@@ -263,6 +264,20 @@ private func evaParkRequest(_ s: TelemetrySnapshot) -> Bool {
 /// since FluxVM offers no wall clock.
 private func evaParkTrickle(_ s: TelemetrySnapshot, now: Double) -> Bool {
     let tl = evaParkTimeline
+
+    // Once the three-second window has been earned, it is not re-earned. The controller's own draw
+    // wanders in and out of the band while it idles (a BMS poll, a light, a relay), so re-arming on
+    // every excursion meant the banner blinked off and then waited another three seconds to come
+    // back. Now the confirmation is one-shot: it stays until the wheel actually turns.
+    if tl.trickleHeld {
+        if s.speedKmh > 3.5 {
+            tl.trickleHeld = false
+            tl.trickleSince = -1.0
+            return false
+        }
+        return true
+    }
+
     var watts = -1.0
     if let live = s.vehiclePowerWatts { watts = live }
     let candidate = s.speedKmh < 1.0 && watts >= 30.0 && watts <= 150.0
@@ -274,7 +289,11 @@ private func evaParkTrickle(_ s: TelemetrySnapshot, now: Double) -> Bool {
         tl.trickleSince = now
         return false
     }
-    return (now - tl.trickleSince) >= 3.0
+    if (now - tl.trickleSince) >= 3.0 {
+        tl.trickleHeld = true
+        return true
+    }
+    return false
 }
 
 /// Advances the parked banner and returns just the presence, 0…1.
