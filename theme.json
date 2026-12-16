@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "eva_nerv_console",
-  "version": "1.2.1",
+  "version": "1.4.0",
   "minAppVersion": "1.7.0",
   "name": "EVA 终端",
   "shortTag": "NERV",
@@ -30,7 +30,8 @@
     "assets/evaconsole_02_berserk.png",
     "assets/evaconsole_asuka_casual.png",
     "assets/evaconsole_asuka_coast.png",
-    "assets/evaconsole_asuka_combat.png",
+    "assets/evaconsole_asuka_x2.png",
+    "assets/evaconsole_asuka_white.png",
     "assets/evaconsole_asuka_school.png"
   ],
   "capabilities": {
