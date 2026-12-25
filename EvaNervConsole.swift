@@ -132,8 +132,10 @@ private func evaHazardBand(
     w: Double,
     h: Double,
     alpha: Double,
-    slide: Double = 0.0
+    slide: Double = 0.0,
+    stripeCol: DashColor? = nil
 ) {
+    let sc = stripeCol ?? evaHazard()
     canvas.fillRect(rect: DashRect(x: x, y: y, width: w, height: h), color: withAlpha(rgba(9.0, 4.0, 7.0), 0.94 * alpha))
     let pitch = dMax(7.0, h * 0.46)
     let stripe = dMax(2.5, h * 0.20)
@@ -142,7 +144,7 @@ private func evaHazardBand(
         canvas.drawLine(
             x1: sx, y1: y + h,
             x2: sx + h, y2: y,
-            color: withAlpha(evaHazard(), 0.88 * alpha),
+            color: withAlpha(sc, 0.88 * alpha),
             width: stripe,
             cap: DashLineCap.butt
         )
@@ -631,6 +633,9 @@ private func drawEvaBattery(
     let m = ctx.metrics
     let b = ctx.battery
     let amber = evaAmber()
+    let charging = ctx.s.isCharging
+    let t = evaClockNow()
+    let chargeBreath = 0.72 + 0.28 * dSin(t * 2.2)
     // Bound explicitly: FluxVM has no force unwrap. A latched value is prefixed with "~" so a held
     // reading is never mistaken for a live one.
     var pct = 0
@@ -646,6 +651,8 @@ private func drawEvaBattery(
         }
     }
     let pctFrac = dClamp(toDouble(pct) / 100.0, 0.0, 1.0)
+    let full = pct >= 100
+    let chargingActive = charging && !full
 
     canvas.drawText(
         text: m.isCompactScreen ? "INTERNAL" : "INTERNAL BATTERY",
@@ -656,18 +663,33 @@ private func drawEvaBattery(
         align: DashTextAlign.left,
         kern: 1.3
     )
-    // The internal cell's remaining endurance is the original plate's own read-out. The vehicle
-    // never reports it, so the field is drawn as a live-looking placeholder rather than faked.
-    canvas.drawText(
-        text: "EST. REMAIN --:--",
-        x: x, y: y + mHy(m, 13.0),
-        size: mSp(m, 8.0),
-        weight: DashFontWeight.bold,
-        color: withAlpha(evaAmber(), 0.58 * alpha),
-        align: DashTextAlign.left,
-        kern: 0.6,
-        monoDigits: true
-    )
+    // Charging state swaps the endurance placeholder for a green CHARGING marker; the cell strip
+    // below breathes green while the pack is being topped up. A full pack drops the marker back.
+    if chargingActive {
+        canvas.drawText(
+            text: "CHARGING",
+            x: x, y: y + mHy(m, 13.0),
+            size: mSp(m, 8.5),
+            weight: DashFontWeight.bold,
+            color: withAlpha(evaGreen(), chargeBreath * alpha),
+            align: DashTextAlign.left,
+            kern: 1.6,
+            monoDigits: true
+        )
+    } else {
+        // The internal cell's remaining endurance is the original plate's own read-out. The vehicle
+        // never reports it, so the field is drawn as a live-looking placeholder rather than faked.
+        canvas.drawText(
+            text: "EST. REMAIN --:--",
+            x: x, y: y + mHy(m, 13.0),
+            size: mSp(m, 8.0),
+            weight: DashFontWeight.bold,
+            color: withAlpha(evaAmber(), 0.58 * alpha),
+            align: DashTextAlign.left,
+            kern: 0.6,
+            monoDigits: true
+        )
+    }
 
     var numText = "--"
     if pctFresh {
@@ -713,14 +735,14 @@ private func drawEvaBattery(
             glowColor: withAlpha(evaHazard(), 0.22 * alpha)
         )
     } else {
-        let barCol = pct <= 20 ? evaRed() : evaGreen()
+        let barCol = charging ? evaGreen() : (pct <= 20 ? evaRed() : evaGreen())
         evaSegments(
             canvas: canvas, m: m,
             x: x, y: y + mHy(m, 70.0),
             w: w, h: mHy(m, 9.0),
             count: 12, frac: pctFrac,
             onCol: barCol, offCol: rgba(232.0, 137.0, 42.0, 0.16),
-            alpha: alpha
+            alpha: chargingActive ? alpha * chargeBreath : alpha
         )
     }
 
@@ -939,9 +961,15 @@ private func drawEvaOutput(
         if let liveWatts = ctx.s.vehiclePowerWatts {
             watts = liveWatts
         }
+        let charging = ctx.s.isCharging
+        var battPct = -1
+        if let bp = ctx.s.vehicleBatteryPercent {
+            battPct = bp
+        }
+        let chargingActive = charging && battPct < 100
         let kwText = fmt1(dAbs(watts) / 1000.0)
         let isRegen = watts < -40.0
-        let col = isRegen ? evaPurple() : mixColor(evaAmber(), evaRed(), dClamp((ctx.fx.loadOutFrac - 0.78) / 0.22, 0.0, 1.0))
+        let col = chargingActive ? evaGreen() : (isRegen ? evaPurple() : mixColor(evaAmber(), evaRed(), dClamp((ctx.fx.loadOutFrac - 0.78) / 0.22, 0.0, 1.0)))
         canvas.drawText(
             text: kwText,
             x: rightX, y: topY + mHy(m, 40.0),
@@ -952,8 +980,8 @@ private func drawEvaOutput(
             monoDigits: true,
             glowColor: withAlpha(col, 0.26 * alpha * powerAlpha)
         )
-        var unitText = isRegen ? "kW · 回收" : "kW"
-        if pm <= 0.02 {
+        var unitText = chargingActive ? "kW · 充電" : (isRegen ? "kW · 回收" : "kW")
+        if pm <= 0.02 && !chargingActive {
             unitText = "kW · 保持"
         }
         canvas.setFontDesign(design: DashFontDesign.standard)
@@ -1643,6 +1671,7 @@ public func drawEvaConsoleTheme(
     let parkT = evaParkElapsed()
     let parkWings = evaEaseOutCubic(evaStage(parkT, 0.0, 0.22))
     let parkGrow = evaEaseOutCubic(evaStage(parkT, 0.07, 0.26))
+    let charging = s.isCharging
     // Gear label still feeds the sync meter (nitro availability is per gear, not per state).
     let standGear = evaBackdropLabel(ctx)
 
@@ -1657,7 +1686,7 @@ public func drawEvaConsoleTheme(
     // right across the rider's face on the C-gear artwork (face spans roughly y 125-190 at 848x480,
     // the centred plate sat at 122-182). Dropping it flush to the hero floor clears every figure.
     let plateY = hero.maxY - plateH + mHy(m, 4.0)
-    if parkShow > 0.004 {
+    if parkShow > 0.004 && !charging {
         // Wings unroll outward from the plate instead of appearing whole; the chevrons keep
         // sliding right on a loop, same as the low-battery alert band.
         let wingAlpha = parkShow * (0.30 + 0.34 * parkWings)
@@ -1898,7 +1927,7 @@ public func drawEvaConsoleTheme(
     )
 
     // 3h. Parked plate: grows out of a hairline, then the glyphs drop in one by one.
-    if parkShow > 0.004 {
+    if parkShow > 0.004 && !charging {
         let plateHNow = dMax(mHy(m, 2.0), plateH * parkGrow)
         let plateYNow = plateY + (plateH - plateHNow) * 0.5
         let cutNow = dMin(mHy(m, 12.0), plateHNow * 0.42)
@@ -2015,12 +2044,17 @@ public func drawEvaConsoleTheme(
         alpha: 1.0
     )
 
-    // 3h3. Low-battery alert: internal-power warning plate over the hero when ≤20% remains.
-    // At 0% / no reading the energy-limit banner takes over instead, so the two banners never stack.
+    // 3h3. Banner stack, highest priority first: energy-limit (0% / no reading), then the external
+    // charging banner, then the low-power warning. Only one banner rides the hero at a time.
     if syncInf {
         drawEvaEnergyLimitBanner(
             canvas: canvas, ctx: ctx, pal: pal, hero: hero,
             parkShow: parkShow, alpha: 1.0
+        )
+    } else if charging {
+        drawEvaChargingBanner(
+            canvas: canvas, ctx: ctx, pal: pal, hero: hero,
+            pct: lowPct, parkShow: parkShow, alpha: 1.0
         )
     } else if lowAlert {
         drawEvaLowBatteryAlert(
@@ -2521,6 +2555,93 @@ private func drawEvaEnergyLimitBanner(
         size: mSp(m, 9.5),
         weight: DashFontWeight.bold,
         color: withAlpha(evaRed(), 0.85 * alpha),
+        align: DashTextAlign.center,
+        kern: 1.4
+    )
+}
+
+/// External-power / charging takeover: the same winged hazard band and chamfered plate as the
+/// parked banner, green-lit while the charger is attached. The caption rotates between two
+/// external-power confirmations until the pack hits 100%, then it reads "charge complete".
+private func drawEvaChargingBanner(
+    canvas: DashCanvas,
+    ctx: DashThemeContext,
+    pal: DashThemePalette,
+    hero: DashRect,
+    pct: Int,
+    parkShow: Double,
+    alpha: Double
+) {
+    if alpha <= 0.03 {
+        return
+    }
+    let m = ctx.metrics
+    let t = evaClockNow()
+
+    let full = pct >= 100
+    let plateW = mWx(m, 300.0)
+    let plateH = mHy(m, 60.0)
+    let plateX = hero.midX - plateW * 0.5
+    let plateY = hero.maxY - plateH + mHy(m, 4.0)
+
+    let wingPitch = dMax(7.0, plateH * 0.46)
+    let wingSlide = dRem(t * wingPitch * 0.55, wingPitch)
+    evaHazardBand(
+        canvas: canvas, m: m,
+        x: hero.minX, y: plateY, w: hero.width, h: plateH,
+        alpha: 0.92 * alpha, slide: wingSlide, stripeCol: evaGreen()
+    )
+
+    let pulse = 0.66 + 0.34 * dSin(t * 2.2)
+    let cut = mHy(m, 12.0)
+    let platePath = evaPlatePath(plateX, plateY, plateW, plateH, cut)
+    canvas.fillPath(path: platePath, color: rgba(10.0, 14.0, 9.0, 0.94 * alpha))
+    canvas.strokePath(
+        path: platePath,
+        color: withAlpha(evaGreen(), 0.92 * alpha),
+        lineWidth: mLine(m, 1.8),
+        cap: DashLineCap.butt,
+        join: DashLineJoin.miter,
+        dash: nil
+    )
+    let pad = mLine(m, 3.0)
+    canvas.strokePath(
+        path: evaPlatePath(plateX - pad, plateY - pad, plateW + pad * 2.0, plateH + pad * 2.0, cut + pad * 0.7),
+        color: withAlpha(evaGreen(), 0.30 * pulse * alpha),
+        lineWidth: mLine(m, 1.0),
+        cap: DashLineCap.butt,
+        join: DashLineJoin.miter,
+        dash: nil
+    )
+
+    let title: String
+    let sub: String
+    if full {
+        title = "内部电源充电完毕"
+        sub = "CHARGE COMPLETE"
+    } else {
+        let slot = toInt(dRem(t, 10.0) / 5.0)
+        title = slot == 0 ? "外部电源接触没有异常" : "外接电源连接正常"
+        sub = slot == 0 ? "EXTERNAL POWER OK" : "EXTERNAL LINK NORMAL"
+    }
+
+    canvas.setFontDesign(design: DashFontDesign.standard)
+    canvas.drawText(
+        text: title,
+        x: hero.midX, y: plateY + plateH * 0.40,
+        size: mSp(m, 15.0),
+        weight: DashFontWeight.heavy,
+        color: withAlpha(rgba(244.0, 237.0, 228.0), alpha),
+        align: DashTextAlign.center,
+        kern: 0.0
+    )
+    canvas.setFontDesign(design: DashFontDesign.mecha)
+    canvas.drawText(
+        text: sub,
+        x: hero.midX, y: plateY + plateH * 0.74,
+        size: mSp(m, 9.5),
+        weight: DashFontWeight.bold,
+        color: withAlpha(evaGreen(), 0.85 * alpha),
         align: DashTextAlign.center,
         kern: 1.4
     )
