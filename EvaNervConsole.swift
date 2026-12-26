@@ -42,6 +42,7 @@ private func evaHazard() -> DashColor { return rgba(242.0, 185.0, 48.0) }
 private func evaGreen() -> DashColor { return rgba(139.0, 224.0, 60.0) }
 private func evaRed() -> DashColor { return rgba(214.0, 50.0, 60.0) }
 private func evaPurple() -> DashColor { return rgba(142.0, 99.0, 200.0) }
+private func evaBlue() -> DashColor { return rgba(70.0, 179.0, 230.0) }
 
 private func makeEvaPalette() -> DashThemePalette {
     return DashThemePalette(
@@ -124,6 +125,7 @@ private func evaSegments(
 }
 
 /// 45° hazard band. Stripes are drawn as butt-capped diagonals so a full-width band costs one line each.
+/// `cut > 0` trims the four corners into a chamfered trapezoid (clipped so stripes stay inside the outline).
 private func evaHazardBand(
     canvas: DashCanvas,
     m: DashScaleMetrics,
@@ -133,9 +135,15 @@ private func evaHazardBand(
     h: Double,
     alpha: Double,
     slide: Double = 0.0,
-    stripeCol: DashColor? = nil
+    stripeCol: DashColor? = nil,
+    cut: Double = 0.0
 ) {
     let sc = stripeCol ?? evaHazard()
+    let chamfer = cut > 0.001 ? dMin(dMin(cut, w * 0.5), h * 0.5) : 0.0
+    if chamfer > 0.0 {
+        canvas.save()
+        canvas.clipPath(path: evaPlatePath(x, y, w, h, chamfer), evenOdd: false)
+    }
     canvas.fillRect(rect: DashRect(x: x, y: y, width: w, height: h), color: withAlpha(rgba(9.0, 4.0, 7.0), 0.94 * alpha))
     let pitch = dMax(7.0, h * 0.46)
     let stripe = dMax(2.5, h * 0.20)
@@ -149,6 +157,9 @@ private func evaHazardBand(
             cap: DashLineCap.butt
         )
         sx = sx + pitch
+    }
+    if chamfer > 0.0 {
+        canvas.restore()
     }
 }
 
@@ -195,6 +206,73 @@ private final class EvaDataHold {
 }
 
 private let evaDataHold = EvaDataHold()
+
+/// Heuristic charger detector: the BLE profile never reports a dedicated charge flag, so charging is
+/// inferred from the standstill signature — speed ~0, power ~0, and the pack percentage climbing at
+/// least 1% off the start reading. Latched once earned so a full pack keeps the "charge complete"
+/// banner even though the percent stops climbing at 100%.
+private final class EvaChargeDetect {
+    var active: Bool = false
+    var rising: Bool = false
+    var risePct: Double = -1.0
+}
+
+private let evaChargeDetect = EvaChargeDetect()
+
+private func evaChargeDetectUpdate(
+    _ s: TelemetrySnapshot,
+    pct: Int,
+    pctFresh: Bool
+) -> Bool {
+    let cd = evaChargeDetect
+    var watts = 0.0
+    var hasWatts = false
+    if let live = s.vehiclePowerWatts {
+        watts = live
+        hasWatts = true
+    }
+    let stationary = s.speedKmh < 0.5 && hasWatts && dAbs(watts) <= 5.0 && pctFresh && pct > 0
+
+    // Latched: only riding or drawing real current drops it. A full pack keeps the banner.
+    if cd.active {
+        if s.speedKmh >= 0.5 || (hasWatts && dAbs(watts) > 5.0) {
+            cd.active = false
+            cd.rising = false
+            cd.risePct = -1.0
+        } else if pct < cd.risePct - 1.0 && pct < 100 {
+            cd.active = false
+            cd.rising = false
+            cd.risePct = -1.0
+        }
+        return cd.active
+    }
+
+    if !stationary {
+        cd.rising = false
+        cd.risePct = -1.0
+        return false
+    }
+
+    if !cd.rising {
+        cd.rising = true
+        cd.risePct = toDouble(pct)
+        return false
+    }
+    // Pack draining resets the trend instead of counting as charging.
+    if toDouble(pct) < cd.risePct - 1.0 {
+        cd.risePct = toDouble(pct)
+        return false
+    }
+    // Climbed at least one percent off the start reading -> charging.
+    if toDouble(pct) >= cd.risePct + 1.0 {
+        cd.active = true
+    }
+    return cd.active
+}
+
+private func evaChargingActive() -> Bool {
+    return evaChargeDetect.active
+}
 
 /// One-shot AT-field sweep across the speed readout, fired whenever the plate changes pilot.
 /// Without it the portrait and the digits are two unrelated layers stacked on each other: the figure
@@ -633,7 +711,7 @@ private func drawEvaBattery(
     let m = ctx.metrics
     let b = ctx.battery
     let amber = evaAmber()
-    let charging = ctx.s.isCharging
+    let charging = evaChargingActive()
     let t = evaClockNow()
     let chargeBreath = 0.72 + 0.28 * dSin(t * 2.2)
     // Bound explicitly: FluxVM has no force unwrap. A latched value is prefixed with "~" so a held
@@ -961,7 +1039,7 @@ private func drawEvaOutput(
         if let liveWatts = ctx.s.vehiclePowerWatts {
             watts = liveWatts
         }
-        let charging = ctx.s.isCharging
+        let charging = evaChargingActive()
         var battPct = -1
         if let bp = ctx.s.vehicleBatteryPercent {
             battPct = bp
@@ -1411,7 +1489,8 @@ private func drawEvaLoad(
     y: Double,
     w: Double,
     h: Double,
-    alpha: Double
+    alpha: Double,
+    pct: Int
 ) {
     if alpha <= 0.02 {
         return
@@ -1421,9 +1500,11 @@ private func drawEvaLoad(
     let regenFrac = dClamp(ctx.fx.loadRegenFrac, 0.0, 1.0)
     let isRegen = regenFrac > 0.02 && regenFrac >= outFrac
     let frac = isRegen ? regenFrac : outFrac
-    // Output reads deep red, regen reads green — one colour per energy direction, no gradient soup.
-    let outCol = evaRed()
-    let col = isRegen ? evaGreen() : mixColor(outCol, rgba(255.0, 120.0, 110.0), dClamp((frac - 0.55) / 0.45, 0.0, 1.0))
+    // Output reads blue above 20% battery, deep red at or below 20%; regen always green.
+    let lowPct = pct <= 20
+    let outCol = lowPct ? evaRed() : evaBlue()
+    let hiCol = lowPct ? rgba(255.0, 120.0, 110.0) : rgba(150.0, 210.0, 245.0)
+    let col = isRegen ? evaGreen() : mixColor(outCol, hiCol, dClamp((frac - 0.55) / 0.45, 0.0, 1.0))
 
     canvas.setFontDesign(design: DashFontDesign.standard)
     canvas.drawText(
@@ -1671,7 +1752,17 @@ public func drawEvaConsoleTheme(
     let parkT = evaParkElapsed()
     let parkWings = evaEaseOutCubic(evaStage(parkT, 0.0, 0.22))
     let parkGrow = evaEaseOutCubic(evaStage(parkT, 0.07, 0.26))
-    let charging = s.isCharging
+    var lowPct = 0
+    var lowFresh = false
+    if let lp = ctx.battery.percent {
+        lowPct = lp
+        lowFresh = true
+        evaDataHold.pct = toDouble(lp)
+    }
+    if !lowFresh && evaDataHold.pct >= 0.0 {
+        lowPct = roundInt(evaDataHold.pct)
+    }
+    let charging = evaChargeDetectUpdate(s, pct: lowPct, pctFresh: lowFresh)
     // Gear label still feeds the sync meter (nitro availability is per gear, not per state).
     let standGear = evaBackdropLabel(ctx)
 
@@ -1695,10 +1786,10 @@ public func drawEvaConsoleTheme(
         let wingPitch = dMax(7.0, plateH * 0.46)
         let wingSlide = dRem(evaClockNow() * wingPitch * 0.55, wingPitch)
         if leftW > 0.5 {
-            evaHazardBand(canvas: canvas, m: m, x: plateX - leftW, y: plateY, w: leftW, h: plateH, alpha: wingAlpha, slide: wingSlide)
+            evaHazardBand(canvas: canvas, m: m, x: plateX - leftW, y: plateY, w: leftW, h: plateH, alpha: wingAlpha, slide: wingSlide, cut: mHy(m, 10.0))
         }
         if rightW > 0.5 {
-            evaHazardBand(canvas: canvas, m: m, x: plateX + plateW, y: plateY, w: rightW, h: plateH, alpha: wingAlpha, slide: wingSlide)
+            evaHazardBand(canvas: canvas, m: m, x: plateX + plateW, y: plateY, w: rightW, h: plateH, alpha: wingAlpha, slide: wingSlide, cut: mHy(m, 10.0))
         }
     }
 
@@ -1773,18 +1864,8 @@ public func drawEvaConsoleTheme(
         alpha: leftAlpha * (1.0 - 0.92 * parkMix)
     )
 
-    // 3b1. Low-battery latch — same freshness rule as the cell read-out above. The warning fires
-    // only once a real or latched reading exists, and never on a stale unknown.
-    var lowPct = 0
-    var lowFresh = false
-    if let lp = ctx.battery.percent {
-        lowPct = lp
-        lowFresh = true
-        evaDataHold.pct = toDouble(lp)
-    }
-    if !lowFresh && evaDataHold.pct >= 0.0 {
-        lowPct = roundInt(evaDataHold.pct)
-    }
+    // 3b1. Low-battery latch — lowPct/lowFresh were read above for the charger detector. The warning
+    // fires only once a real or latched reading exists, and never on a stale unknown.
     let lowAlert = (lowFresh || evaDataHold.pct >= 0.0) && lowPct <= 20
     // Battery at 0%, or a complete absence of readings (no live percent and no latch), pushes the
     // sync rate to ∞ and draws the limiter watch-band. A missing reading is never treated as 0%.
@@ -2098,7 +2179,8 @@ public func drawEvaConsoleTheme(
         y: midTop,
         w: mid.maxX - loadX,
         h: midH,
-        alpha: 1.0
+        alpha: 1.0,
+        pct: pct
     )
 
     // 3j. Lower deck: optional TPMS row, hairline, then four bordered cells.
@@ -2428,7 +2510,7 @@ private func drawEvaLowBatteryAlert(
     evaHazardBand(
         canvas: canvas, m: m,
         x: hero.minX, y: plateY, w: hero.width, h: plateH,
-        alpha: 0.92 * alpha, slide: wingSlide
+        alpha: 0.92 * alpha, slide: wingSlide, cut: mHy(m, 10.0)
     )
 
     // Central cut plate floating on the band.
@@ -2508,7 +2590,7 @@ private func drawEvaEnergyLimitBanner(
     evaHazardBand(
         canvas: canvas, m: m,
         x: hero.minX, y: plateY, w: hero.width, h: plateH,
-        alpha: 0.92 * alpha, slide: wingSlide
+        alpha: 0.92 * alpha, slide: wingSlide, cut: mHy(m, 10.0)
     )
 
     let pulse = 0.66 + 0.34 * dSin(t * 5.4)
@@ -2589,7 +2671,7 @@ private func drawEvaChargingBanner(
     evaHazardBand(
         canvas: canvas, m: m,
         x: hero.minX, y: plateY, w: hero.width, h: plateH,
-        alpha: 0.92 * alpha, slide: wingSlide, stripeCol: evaGreen()
+        alpha: 0.92 * alpha, slide: wingSlide, stripeCol: evaGreen(), cut: mHy(m, 10.0)
     )
 
     let pulse = 0.66 + 0.34 * dSin(t * 2.2)
