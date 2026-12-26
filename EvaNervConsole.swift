@@ -136,7 +136,8 @@ private func evaHazardBand(
     alpha: Double,
     slide: Double = 0.0,
     stripeCol: DashColor? = nil,
-    cut: Double = 0.0
+    cut: Double = 0.0,
+    fillBase: Bool = true
 ) {
     let sc = stripeCol ?? evaHazard()
     let chamfer = cut > 0.001 ? dMin(dMin(cut, w * 0.5), h * 0.5) : 0.0
@@ -144,7 +145,9 @@ private func evaHazardBand(
         canvas.save()
         canvas.clipPath(path: evaPlatePath(x, y, w, h, chamfer), evenOdd: false)
     }
-    canvas.fillRect(rect: DashRect(x: x, y: y, width: w, height: h), color: withAlpha(rgba(9.0, 4.0, 7.0), 0.94 * alpha))
+    if fillBase {
+        canvas.fillRect(rect: DashRect(x: x, y: y, width: w, height: h), color: withAlpha(rgba(9.0, 4.0, 7.0), 0.94 * alpha))
+    }
     let pitch = dMax(7.0, h * 0.46)
     let stripe = dMax(2.5, h * 0.20)
     var sx = x - 2.0 * h + slide
@@ -1786,10 +1789,10 @@ public func drawEvaConsoleTheme(
         let wingPitch = dMax(7.0, plateH * 0.46)
         let wingSlide = dRem(evaClockNow() * wingPitch * 0.55, wingPitch)
         if leftW > 0.5 {
-            evaHazardBand(canvas: canvas, m: m, x: plateX - leftW, y: plateY, w: leftW, h: plateH, alpha: wingAlpha, slide: wingSlide, cut: mHy(m, 10.0))
+            evaHazardBand(canvas: canvas, m: m, x: plateX - leftW, y: plateY, w: leftW, h: plateH, alpha: wingAlpha, slide: wingSlide, cut: mHy(m, 10.0), fillBase: false)
         }
         if rightW > 0.5 {
-            evaHazardBand(canvas: canvas, m: m, x: plateX + plateW, y: plateY, w: rightW, h: plateH, alpha: wingAlpha, slide: wingSlide, cut: mHy(m, 10.0))
+            evaHazardBand(canvas: canvas, m: m, x: plateX + plateW, y: plateY, w: rightW, h: plateH, alpha: wingAlpha, slide: wingSlide, cut: mHy(m, 10.0), fillBase: false)
         }
     }
 
@@ -2510,7 +2513,7 @@ private func drawEvaLowBatteryAlert(
     evaHazardBand(
         canvas: canvas, m: m,
         x: hero.minX, y: plateY, w: hero.width, h: plateH,
-        alpha: 0.92 * alpha, slide: wingSlide, cut: mHy(m, 10.0)
+        alpha: 0.92 * alpha, slide: wingSlide, cut: mHy(m, 10.0), fillBase: false
     )
 
     // Central cut plate floating on the band.
@@ -2590,7 +2593,7 @@ private func drawEvaEnergyLimitBanner(
     evaHazardBand(
         canvas: canvas, m: m,
         x: hero.minX, y: plateY, w: hero.width, h: plateH,
-        alpha: 0.92 * alpha, slide: wingSlide, cut: mHy(m, 10.0)
+        alpha: 0.92 * alpha, slide: wingSlide, cut: mHy(m, 10.0), fillBase: false
     )
 
     let pulse = 0.66 + 0.34 * dSin(t * 5.4)
@@ -2671,7 +2674,7 @@ private func drawEvaChargingBanner(
     evaHazardBand(
         canvas: canvas, m: m,
         x: hero.minX, y: plateY, w: hero.width, h: plateH,
-        alpha: 0.92 * alpha, slide: wingSlide, stripeCol: evaGreen(), cut: mHy(m, 10.0)
+        alpha: 0.92 * alpha, slide: wingSlide, stripeCol: evaGreen(), cut: mHy(m, 10.0), fillBase: false
     )
 
     let pulse = 0.66 + 0.34 * dSin(t * 2.2)

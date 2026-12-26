@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "eva_nerv_console",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "minAppVersion": "1.7.0",
   "name": "EVA 终端",
   "shortTag": "NERV",
