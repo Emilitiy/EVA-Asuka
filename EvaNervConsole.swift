@@ -2183,7 +2183,7 @@ public func drawEvaConsoleTheme(
         w: mid.maxX - loadX,
         h: midH,
         alpha: 1.0,
-        pct: pct
+        pct: lowPct
     )
 
     // 3j. Lower deck: optional TPMS row, hairline, then four bordered cells.
